@@ -28,5 +28,33 @@ npm test
 npm run rpc
 ```
 
+## Runnable local prototype
+
+For a one-command dependency setup:
+
+```powershell
+npm run setup
+```
+
+Run all Node, Worker, and BSC inbox tests:
+
+```powershell
+npm run validate
+```
+
+Start the loopback RPC:
+
+```powershell
+.\scripts\run-local.ps1
+```
+
+Or use Docker Compose:
+
+```powershell
+docker compose up --build
+```
+
+The RPC listens only on `127.0.0.1:8545` from the host and uses an ephemeral in-memory chain. It is suitable for local COM/RPC development, not BSC consensus or production bot trading.
+
 See [`node/README.md`](node/README.md) for source-audit findings, architecture constraints, and the staged roadmap.
 See [`DEPLOYMENT.md`](DEPLOYMENT.md) for BSC Testnet inbox deployment and current RPC limitations.
