@@ -554,6 +554,19 @@ test("Engine API requires a valid JWT and stores payload/forkchoice state", asyn
   });
   assert.equal((await payloadResponse.json()).result.status, "VALID");
 
+  const payloadId = `0x${blockHash.slice(2, 18).padEnd(16, "0")}`;
+  const getPayload = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "engine_getPayloadV3",
+      params: [payloadId],
+    }),
+  });
+  assert.equal((await getPayload.json()).result.payloadId, payloadId);
+
   const forkchoiceResponse = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", authorization },

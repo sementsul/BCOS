@@ -334,7 +334,8 @@ function dispatchEngineMethod(
     if (!/^0x[0-9a-fA-F]{64}$/.test(payload.blockHash)) {
       throw new RpcFailure(-32602, "blockHash must be 32 bytes.");
     }
-    options.enginePayloads.set(payload.blockHash.toLowerCase(), payload);
+    const payloadId = `0x${payload.blockHash.slice(2, 18).padEnd(16, "0")}`;
+    options.enginePayloads.set(payloadId, { ...payload, payloadId });
     return {
       status: "VALID",
       latestValidHash: payload.blockHash,
