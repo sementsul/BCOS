@@ -6,8 +6,9 @@ BCOS is an experimental execution client that runs DOS `.COM` contracts in a det
 
 - BNB Smart Chain is the planned source of confirmed artifact and transaction data.
 - Cloudflare Workers is the planned hosted RPC and execution target.
-- The TypeScript execution core is designed to run locally under Node.js 18/20 as an SDK for bots, without requiring a remote `eth_call` for local simulation.
+- The TypeScript execution core is designed to run locally under Node.js 18/20 as an SDK for bots, with a future in-process API and optional loopback RPC/Docker wrapper so local `eth_call` does not need to cross the network.
 - D1 is planned for rebuildable indexed state; KV is an optional cache, not the authority.
+- Fast-start state snapshots may be hosted on IPFS or BNB Greenfield, but must be verified against a BSC-anchored digest and checkpoint before replaying the chain tail.
 - Historical MS-DOS sources are intentionally not copied into this repository.
 
 This project is at the early prototype stage. BSC transaction envelopes, logical block/receipt mapping, and state checkpoint rules still need to be specified before the RPC layer can claim EVM compatibility.
