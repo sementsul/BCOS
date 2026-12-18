@@ -276,6 +276,19 @@ test("local RPC executes a signed transfer and exposes its block, transaction, a
   assert.deepEqual(await request(17, "eth_syncing", []), {
     jsonrpc: "2.0", id: 17, result: false,
   });
+  const feeHistory = await request(18, "eth_feeHistory", ["0x1", "latest", [0, 50, 100]]);
+  assert.deepEqual(feeHistory, {
+    jsonrpc: "2.0",
+    id: 18,
+    result: {
+      oldestBlock: "0x1",
+      baseFeePerGas: ["0x3b9aca00", "0x3b9aca00"],
+      gasUsedRatio: [0.0007],
+      reward: [["0x3b9aca00", "0x3b9aca00", "0x3b9aca00"]],
+    },
+  });
+  const invalidPercentiles = await request(19, "eth_feeHistory", ["0x1", "latest", [50, 25]]);
+  assert.equal(invalidPercentiles.error.code, -32602);
   assert.deepEqual(await request(7, "eth_getLogs", [{ fromBlock: "0x0", toBlock: "latest" }]), {
     jsonrpc: "2.0", id: 7, result: [],
   });

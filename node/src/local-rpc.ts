@@ -286,6 +286,7 @@ function dispatchMethod(request: JsonRpcRequest, options: ResolvedRpcOptions): u
   if (request.method === "eth_blockNumber") return toHexQuantity(options.localChain.blockNumber);
   if (request.method === "eth_gasPrice") return toHexQuantity(2_000_000_000n);
   if (request.method === "eth_maxPriorityFeePerGas") return toHexQuantity(1_000_000_000n);
+  if (request.method === "eth_feeHistory") return getFeeHistory(request.params, options.localChain);
   if (request.method === "eth_syncing") return false;
   if (request.method === "web3_clientVersion") {
     return "bcos-rpc-node/0.1.0-emulator-subset";
@@ -581,6 +582,73 @@ function getLogs(params: JsonRpcParams | undefined, chain: LocalChain): unknown 
     }
     return true;
   });
+}
+
+function getFeeHistory(paramsValue: JsonRpcParams | undefined, chain: LocalChain): unknown {
+  if (!Array.isArray(paramsValue) || paramsValue.length < 2 || paramsValue.length > 3) {
+    throw new RpcFailure(-32602, "Expected block count, newest block, and optional reward percentiles.");
+  }
+  const blockCount = parseHexQuantity(paramsValue[0], "block count");
+  if (blockCount < 1n || blockCount > 1024n) {
+    throw new RpcFailure(-32602, "block count must be between 0x1 and 0x400.");
+  }
+  const newestBlock = parseBlockSelector(paramsValue[1], chain.blockNumber);
+  if (newestBlock > chain.blockNumber) {
+    throw new RpcFailure(-32602, "newest block cannot exceed the latest local block.");
+  }
+
+  const hasRewardPercentiles = paramsValue.length === 3;
+  const percentiles = hasRewardPercentiles ? paramsValue[2] : undefined;
+  if (
+    hasRewardPercentiles &&
+    (!Array.isArray(percentiles) ||
+      percentiles.length > 100 ||
+      percentiles.some((value, index) =>
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 100 ||
+        (index > 0 && value < (percentiles[index - 1] as number)),
+      ))
+  ) {
+    throw new RpcFailure(-32602, "reward percentiles must be an ascending array of up to 100 numbers from 0 to 100.");
+  }
+
+  const oldestBlock = newestBlock >= blockCount ? newestBlock - blockCount + 1n : 0n;
+  const baseFeePerGas: string[] = [];
+  const gasUsedRatio: number[] = [];
+  const reward: string[][] = [];
+  for (let blockNumber = oldestBlock; blockNumber <= newestBlock; blockNumber += 1n) {
+    const block = chain.getBlockByNumber(blockNumber);
+    if (block === null) throw new Error("Local fee history references a missing block.");
+
+    const baseFee = BigInt(block.baseFeePerGas);
+    baseFeePerGas.push(toHexQuantity(baseFee));
+    gasUsedRatio.push(Number(BigInt(block.gasUsed)) / Number(BigInt(block.gasLimit)));
+    if (hasRewardPercentiles) {
+      let priorityFee = 0n;
+      const transactionHash = block.transactions[0];
+      if (transactionHash !== undefined) {
+        const transaction = chain.getTransaction(transactionHash);
+        if (transaction === null || typeof transaction.gasPrice !== "string") {
+          throw new Error("Local fee history references a missing transaction price.");
+        }
+        const effectiveGasPrice = BigInt(transaction.gasPrice);
+        if (effectiveGasPrice > baseFee) priorityFee = effectiveGasPrice - baseFee;
+      }
+      reward.push((percentiles as number[]).map(() => toHexQuantity(priorityFee)));
+    }
+  }
+
+  const nextBlock = chain.getBlockByNumber(newestBlock + 1n);
+  const lastFee = baseFeePerGas[baseFeePerGas.length - 1]!;
+  baseFeePerGas.push(nextBlock?.baseFeePerGas ?? lastFee);
+  return {
+    oldestBlock: toHexQuantity(oldestBlock),
+    baseFeePerGas,
+    gasUsedRatio,
+    ...(hasRewardPercentiles ? { reward } : {}),
+  };
 }
 
 function parseAddress(value: unknown): string {
