@@ -75,6 +75,12 @@ export class StateManager {
     return this.getAccount(address).storage.get(normalizedKey) ?? ZERO_STORAGE_WORD;
   }
 
+  getAllAccounts(): readonly AccountSnapshot[] {
+    return [...this.accounts.values()]
+      .sort((left, right) => left.address.localeCompare(right.address))
+      .map((account) => toSnapshot(account));
+  }
+
   private commitChanges(
     baseRevision: number,
     changes: ReadonlyMap<string, AccountChange>,
@@ -139,6 +145,23 @@ export class StateTransaction {
     const storage = this.editAccount(address).storage;
     if (normalizedValue === ZERO_STORAGE_WORD) storage.delete(normalizedKey);
     else storage.set(normalizedKey, normalizedValue);
+  }
+
+  beginNestedTransaction(): StateTransaction {
+    this.ensureOpen();
+    return new StateTransaction(
+      this.baseRevision,
+      (address) => {
+        const account = this.getAccount(address);
+        return account === undefined ? undefined : cloneAccount(account);
+      },
+      (_baseRevision, changes) => {
+        this.ensureOpen();
+        for (const [address, account] of changes) {
+          this.changes.set(address, account === null ? null : cloneAccount(account));
+        }
+      },
+    );
   }
 
   transfer(from: string, to: string, amount: bigint): void {

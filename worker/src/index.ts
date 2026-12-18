@@ -4,8 +4,13 @@ import {
   loadComProgram,
   MAX_COM_PROGRAM_SIZE,
   normalizeAddress,
+  decodeSignedTransaction,
+  TransactionDecodeError,
+  keccak256Hex,
   ZERO_STORAGE_WORD,
 } from "bcos-rpc-node";
+import { syncInboxEvents, type Env } from "./indexer.js";
+import { deriveInboxState } from "./state-executor.js";
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_GAS_LIMIT = 100_000n;
@@ -15,18 +20,7 @@ const MAX_BODY_BYTES = 1_048_576;
 const MAX_BATCH_SIZE = 10;
 const MAX_U256 = (1n << 256n) - 1n;
 
-interface D1PreparedStatement {
-  bind(...values: string[]): D1PreparedStatement;
-  first<Row>(): Promise<Row | null>;
-}
-
-interface D1Database {
-  prepare(query: string): D1PreparedStatement;
-}
-
-export interface Env {
-  DB: D1Database;
-}
+export type { Env } from "./indexer.js";
 
 type JsonRpcId = string | number | null;
 type JsonRpcParams = Record<string, unknown> | unknown[];
@@ -62,6 +56,23 @@ class RpcFailure extends Error {
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
     return handleRequest(request, env);
+  },
+  scheduled(
+    _event: unknown,
+    env: Env,
+    context: { waitUntil(promise: Promise<unknown>): void },
+  ): void {
+    context.waitUntil(
+      syncInboxEvents(env)
+        .then(async (result) => {
+          const stateResult = await deriveInboxState(env.DB, env.BCOS_LOGICAL_CHAIN_ID);
+          console.log("BSC inbox index and derived state completed.", { ...result, stateResult });
+        })
+        .catch((error: unknown) => {
+          console.error("BSC inbox index failed.", error);
+          throw error;
+        }),
+    );
   },
 };
 
@@ -192,8 +203,80 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   if (request.method === "web3_clientVersion") {
     return "bcos-worker-rpc/0.1.0-emulator-subset";
   }
+  if (request.method === "eth_blockNumber") {
+    const meta = await env.DB.prepare(
+      "SELECT logical_block_number FROM derived_state_meta WHERE id = 1",
+    ).first<{ logical_block_number: number }>();
+    return toHexQuantity(BigInt(meta?.logical_block_number ?? 0));
+  }
+  if (request.method === "eth_getTransactionReceipt") {
+    const [hash] = getExactPositionalParams(request.params, 1);
+    const parsedHash = parseInboxHash(hash);
+    const row = await env.DB.prepare(
+      "SELECT receipt_json FROM derived_receipts WHERE transaction_hash = ?",
+    ).bind(parsedHash).first<{ receipt_json: string }>();
+    return row === null ? null : parseStoredEventData(row.receipt_json);
+  }
+  if (request.method === "eth_getTransactionByHash") {
+    const [hash] = getExactPositionalParams(request.params, 1);
+    const parsedHash = parseInboxHash(hash);
+    const row = await env.DB.prepare(
+      "SELECT receipt_json FROM derived_receipts WHERE transaction_hash = ?",
+    ).bind(parsedHash).first<{ receipt_json: string }>();
+    if (row === null) return null;
+    const receipt = parseStoredEventData(row.receipt_json);
+    if (!isRecord(receipt)) throw new Error("Stored derived receipt is malformed.");
+    const tx = await env.DB.prepare(
+      "SELECT sender, recipient, nonce, gas_limit, gas_used, effective_gas_price, value, input, status FROM derived_transactions WHERE hash = ?",
+    ).bind(parsedHash).first<Record<string, string | number | null>>();
+    if (tx === null) return null;
+    return {
+      hash: parsedHash,
+      blockHash: receipt.blockHash,
+      blockNumber: receipt.blockNumber,
+      transactionIndex: "0x0",
+      from: tx.sender,
+      to: tx.recipient,
+      nonce: toHexQuantity(BigInt(tx.nonce as string)),
+      gas: tx.gas_limit,
+      gasPrice: tx.effective_gas_price,
+      value: tx.value,
+      input: tx.input,
+    };
+  }
+  if (request.method === "eth_getBlockByNumber") {
+    const [selector, fullTransactions] = getExactPositionalParams(request.params, 2);
+    if (typeof fullTransactions !== "boolean") {
+      throw new RpcFailure(-32602, "The fullTransactions parameter must be a boolean.");
+    }
+    if (selector !== "latest" && !/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/.test(String(selector))) {
+      throw new RpcFailure(-32602, "Unsupported block selector.");
+    }
+    const meta = await env.DB.prepare(
+      "SELECT logical_block_number FROM derived_state_meta WHERE id = 1",
+    ).first<{ logical_block_number: number }>();
+    const latest = meta?.logical_block_number ?? 0;
+    const blockNumber = selector === "latest" ? latest : Number(BigInt(String(selector)));
+    if (!Number.isSafeInteger(blockNumber) || blockNumber < 0 || blockNumber > latest) return null;
+    const row = await env.DB.prepare(
+      "SELECT block_json FROM derived_blocks WHERE block_number = ?",
+    ).bind(blockNumber).first<{ block_json: string }>();
+    return row === null ? null : parseStoredEventData(row.block_json);
+  }
   if (request.method === "bcos_simulateCom") {
     return simulateCom(request.params);
+  }
+  if (request.method === "bcos_getInboxEvents") {
+    return getInboxEvents(request.params, env);
+  }
+  if (request.method === "bcos_getDecodedTransaction") {
+    return getDecodedTransaction(request.params, env);
+  }
+  if (request.method === "bcos_getVerifiedArtifact") {
+    return getVerifiedArtifact(request.params, env);
+  }
+  if (request.method === "bcos_executeArtifact") {
+    return executeArtifact(request.params, env);
   }
   if (request.method === "eth_getBalance") {
     const [address] = getPositionalParams(request.params, 2);
@@ -237,6 +320,353 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
     return value.toLowerCase();
   }
   throw new RpcFailure(-32601, "Method not found");
+}
+
+interface InboxEventRow {
+  transaction_hash: string;
+  log_index: number;
+  block_number: number;
+  block_hash: string;
+  event_type: string;
+  event_key: string;
+  event_data: string;
+}
+
+interface InboxEventCursor {
+  blockNumber: number;
+  logIndex: number;
+  transactionHash: string;
+}
+
+async function getVerifiedArtifact(
+  paramsValue: JsonRpcParams | undefined,
+  env: Env,
+): Promise<unknown> {
+  const artifactId = getArtifactId(paramsValue);
+  const rows = await env.DB.prepare(
+    `SELECT event_key, event_data
+     FROM inbox_events
+     WHERE event_type = 'artifact_chunk' AND event_key = ?`,
+  ).bind(artifactId).all<InboxEventRow>();
+
+  if (rows.results.length === 0) return null;
+  const chunks = new Map<number, { artifactHash: string; chunkCount: number; bytes: Uint8Array }>();
+  let expectedHash: string | undefined;
+  let expectedCount: number | undefined;
+
+  for (const row of rows.results) {
+    const data = parseStoredEventData(row.event_data);
+    if (!isRecord(data) ||
+      typeof data.artifactHash !== "string" ||
+      typeof data.chunkIndex !== "number" ||
+      typeof data.chunkCount !== "number" ||
+      typeof data.data !== "string") {
+      throw new Error("Stored BSC artifact chunk is malformed.");
+    }
+    if (!/^0x[0-9a-fA-F]{64}$/.test(data.artifactHash)) {
+      throw new Error("Stored artifact hash is malformed.");
+    }
+    const artifactHash = data.artifactHash.toLowerCase();
+    if (expectedHash === undefined) expectedHash = artifactHash;
+    if (artifactHash !== expectedHash) {
+      throw new RpcFailure(-32000, "Artifact contains conflicting chunk hashes.");
+    }
+    if (!Number.isSafeInteger(data.chunkIndex) ||
+      data.chunkIndex < 0 ||
+      !Number.isSafeInteger(data.chunkCount) ||
+      data.chunkCount < 1 ||
+      data.chunkCount > 4096 ||
+      data.chunkIndex >= data.chunkCount) {
+      throw new RpcFailure(-32000, "Artifact chunk metadata is malformed.");
+    }
+    if (expectedCount === undefined) expectedCount = data.chunkCount;
+    if (data.chunkCount !== expectedCount) {
+      throw new RpcFailure(-32000, "Artifact contains conflicting chunk counts.");
+    }
+    if (chunks.has(data.chunkIndex)) {
+      throw new RpcFailure(-32000, "Artifact contains duplicate chunk indexes.");
+    }
+    const bytes = parseHexBytes(data.data, "artifact chunk");
+    if (bytes.length === 0 || bytes.length > 12_000) {
+      throw new RpcFailure(-32000, "Artifact chunk size is invalid.");
+    }
+    chunks.set(data.chunkIndex, { artifactHash, chunkCount: data.chunkCount, bytes });
+  }
+
+  if (expectedCount === undefined || expectedHash === undefined) return null;
+  if (chunks.size !== expectedCount) {
+    throw new RpcFailure(-32000, `Artifact is incomplete: received ${chunks.size} of ${expectedCount} chunks.`);
+  }
+
+  const payloadParts: Uint8Array[] = [];
+  for (let index = 0; index < expectedCount; index += 1) {
+    const chunk = chunks.get(index);
+    if (chunk === undefined) {
+      throw new RpcFailure(-32000, `Artifact is missing chunk ${index}.`);
+    }
+    payloadParts.push(chunk.bytes);
+  }
+  const payload = concatHexBytes(payloadParts);
+  const computedHash = keccak256Hex(payload);
+  if (computedHash !== expectedHash) {
+    throw new RpcFailure(-32000, "Artifact content hash does not match the on-chain manifest.");
+  }
+
+  return {
+    artifactId,
+    artifactHash: expectedHash,
+    chunkCount: expectedCount,
+    byteLength: payload.length,
+    data: bytesToHex(payload),
+  };
+}
+
+async function executeArtifact(
+  paramsValue: JsonRpcParams | undefined,
+  env: Env,
+): Promise<unknown> {
+  const params = getObjectParams(paramsValue);
+  const artifactId = getArtifactId(params);
+  const artifact = await getVerifiedArtifact({ artifactId }, env);
+  if (artifact === null) {
+    throw new RpcFailure(-32000, "Verified artifact is not available.");
+  }
+  if (!isRecord(artifact) || typeof artifact.data !== "string") {
+    throw new Error("Verified artifact response is malformed.");
+  }
+  if (artifact.data.length > 2 + MAX_COM_PROGRAM_SIZE * 2) {
+    throw new RpcFailure(-32000, "Artifact exceeds the portable COM program size.");
+  }
+  return simulateCom({
+    code: artifact.data,
+    commandTail: params.commandTail,
+    gasLimit: params.gasLimit,
+    instructionLimit: params.instructionLimit,
+  });
+}
+
+function getArtifactId(paramsValue: JsonRpcParams | undefined): string {
+  const params = getObjectParams(paramsValue);
+  if (typeof params.artifactId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(params.artifactId)) {
+    throw new RpcFailure(-32602, "artifactId must be a 32-byte 0x-prefixed hex value.");
+  }
+  return params.artifactId.toLowerCase();
+}
+
+function concatHexBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const length = parts.reduce((total, part) => total + part.length, 0);
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+}
+
+async function getInboxEvents(
+  paramsValue: JsonRpcParams | undefined,
+  env: Env,
+): Promise<unknown> {
+  const params = getObjectParams(paramsValue);
+  const limit = params.limit === undefined ? 50 : parseSafeInteger(params.limit, "limit", 100);
+  const fromBlock = params.fromBlock === undefined
+    ? 0
+    : parseSafeBlockNumber(params.fromBlock, "fromBlock");
+  const cursor = params.cursor === undefined ? undefined : parseCursor(params.cursor);
+  const eventType = params.eventType;
+  if (
+    eventType !== undefined &&
+    eventType !== "artifact_chunk" &&
+    eventType !== "transaction" &&
+    eventType !== "snapshot"
+  ) {
+    throw new RpcFailure(-32602, "eventType must be artifact_chunk, transaction, or snapshot.");
+  }
+  const eventKey = params.eventKey;
+  if (eventKey !== undefined && (typeof eventKey !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(eventKey))) {
+    throw new RpcFailure(-32602, "eventKey must be a 32-byte 0x-prefixed hex value.");
+  }
+
+  const conditions: string[] = [];
+  const values: Array<string | number> = [];
+  if (cursor === undefined) {
+    conditions.push("block_number >= ?");
+    values.push(fromBlock);
+  } else {
+    conditions.push(
+      "(block_number > ? OR (block_number = ? AND (log_index > ? OR (log_index = ? AND transaction_hash > ?))))",
+    );
+    values.push(
+      cursor.blockNumber,
+      cursor.blockNumber,
+      cursor.logIndex,
+      cursor.logIndex,
+      cursor.transactionHash,
+    );
+  }
+  if (eventType !== undefined) {
+    conditions.push("event_type = ?");
+    values.push(eventType);
+  }
+  if (eventKey !== undefined) {
+    conditions.push("event_key = ?");
+    values.push(eventKey.toLowerCase());
+  }
+
+  const result = await env.DB.prepare(
+    `SELECT transaction_hash, log_index, block_number, block_hash, event_type, event_key, event_data
+     FROM inbox_events WHERE ${conditions.join(" AND ")}
+     ORDER BY block_number ASC, log_index ASC, transaction_hash ASC LIMIT ?`,
+  ).bind(...values, limit + 1).all<InboxEventRow>();
+  const hasMore = result.results.length > limit;
+  const rows = result.results.slice(0, limit);
+  const events = rows.map((row) => ({
+    blockNumber: toHexQuantity(BigInt(row.block_number)),
+    blockHash: row.block_hash,
+    transactionHash: row.transaction_hash,
+    logIndex: toHexQuantity(BigInt(row.log_index)),
+    type: row.event_type,
+    key: row.event_key,
+    data: parseStoredEventData(row.event_data),
+  }));
+  const last = rows[rows.length - 1];
+  return {
+    events,
+    nextCursor: hasMore && last !== undefined
+      ? createCursor({
+        blockNumber: last.block_number,
+        logIndex: last.log_index,
+        transactionHash: last.transaction_hash,
+      })
+      : null,
+  };
+}
+
+interface DecodedInboxTransactionRow {
+  transaction_hash: string;
+  log_index: number;
+  block_number: number;
+  block_hash: string;
+  event_data: string;
+}
+
+async function getDecodedTransaction(
+  paramsValue: JsonRpcParams | undefined,
+  env: Env,
+): Promise<unknown> {
+  const params = getObjectParams(paramsValue);
+  if (typeof params.hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(params.hash)) {
+    throw new RpcFailure(-32602, "hash must be a 32-byte 0x-prefixed hex value.");
+  }
+  if (!env.BCOS_LOGICAL_CHAIN_ID || !/^[1-9][0-9]*$/.test(env.BCOS_LOGICAL_CHAIN_ID)) {
+    throw new RpcFailure(-32000, "BCOS_LOGICAL_CHAIN_ID is not configured.");
+  }
+  const chainId = BigInt(env.BCOS_LOGICAL_CHAIN_ID);
+  if (chainId > MAX_U256) {
+    throw new RpcFailure(-32000, "BCOS_LOGICAL_CHAIN_ID exceeds 256 bits.");
+  }
+
+  const transactionHash = params.hash.toLowerCase();
+  const row = await env.DB.prepare(
+    `SELECT transaction_hash, log_index, block_number, block_hash, event_data
+     FROM inbox_events
+     WHERE event_type = 'transaction' AND event_key = ?
+     ORDER BY block_number ASC, log_index ASC, transaction_hash ASC
+     LIMIT 1`,
+  ).bind(transactionHash).first<DecodedInboxTransactionRow>();
+  if (row === null) return null;
+
+  const eventData = parseStoredEventData(row.event_data);
+  if (!isRecord(eventData) || typeof eventData.sender !== "string" || typeof eventData.envelope !== "string") {
+    throw new Error("Stored BSC transaction event data is malformed.");
+  }
+  const rawTransaction = parseHexBytes(eventData.envelope, "stored transaction envelope");
+  let decoded: ReturnType<typeof decodeSignedTransaction>;
+  try {
+    decoded = decodeSignedTransaction(rawTransaction, chainId);
+  } catch (error) {
+    if (error instanceof TransactionDecodeError) {
+      throw new RpcFailure(-32000, `Anchored envelope is not a valid BCOS transaction: ${error.message}`);
+    }
+    throw error;
+  }
+  if (decoded.hash !== transactionHash) {
+    throw new Error("Stored transaction envelope does not match its indexed logical hash.");
+  }
+
+  return {
+    hash: decoded.hash,
+    type: decoded.type === "legacy" ? "0x0" : "0x2",
+    chainId: toHexQuantity(decoded.chainId),
+    nonce: toHexQuantity(decoded.nonce),
+    from: decoded.sender,
+    to: decoded.to,
+    value: toHexQuantity(decoded.value),
+    gas: toHexQuantity(decoded.gasLimit),
+    input: bytesToHex(decoded.data),
+    ...(decoded.gasPrice === undefined ? {} : { gasPrice: toHexQuantity(decoded.gasPrice) }),
+    ...(decoded.maxFeePerGas === undefined ? {} : {
+      maxFeePerGas: toHexQuantity(decoded.maxFeePerGas),
+      maxPriorityFeePerGas: toHexQuantity(decoded.maxPriorityFeePerGas!),
+    }),
+    carrier: {
+      transactionHash: row.transaction_hash,
+      blockHash: row.block_hash,
+      blockNumber: toHexQuantity(BigInt(row.block_number)),
+      logIndex: toHexQuantity(BigInt(row.log_index)),
+      submitter: parseAddress(eventData.sender),
+    },
+  };
+}
+
+function parseSafeBlockNumber(value: unknown, name: string): number {
+  const parsed = parseHexQuantity(value, name);
+  if (parsed > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RpcFailure(-32602, `${name} exceeds the safe block-number range.`);
+  }
+  return Number(parsed);
+}
+
+function parseCursor(value: unknown): InboxEventCursor {
+  if (typeof value !== "string" || value.length > 512) {
+    throw new RpcFailure(-32602, "cursor must be a valid encoded event cursor.");
+  }
+  try {
+    const parsed: unknown = JSON.parse(atob(value));
+    if (
+      !isRecord(parsed) ||
+      typeof parsed.blockNumber !== "number" ||
+      !Number.isSafeInteger(parsed.blockNumber) ||
+      parsed.blockNumber < 0 ||
+      typeof parsed.logIndex !== "number" ||
+      !Number.isSafeInteger(parsed.logIndex) ||
+      parsed.logIndex < 0 ||
+      typeof parsed.transactionHash !== "string" ||
+      !/^0x[0-9a-fA-F]{64}$/.test(parsed.transactionHash)
+    ) {
+      throw new Error("invalid cursor fields");
+    }
+    return {
+      blockNumber: parsed.blockNumber,
+      logIndex: parsed.logIndex,
+      transactionHash: parsed.transactionHash.toLowerCase(),
+    };
+  } catch {
+    throw new RpcFailure(-32602, "cursor must be a valid encoded event cursor.");
+  }
+}
+
+function createCursor(cursor: InboxEventCursor): string {
+  return btoa(JSON.stringify(cursor));
+}
+
+function parseStoredEventData(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("Stored BSC inbox event data is malformed.");
+  }
 }
 
 function simulateCom(paramsValue: JsonRpcParams | undefined): unknown {
@@ -289,6 +719,23 @@ function getPositionalParams(params: JsonRpcParams | undefined, length: number):
   return params;
 }
 
+function getExactPositionalParams(
+  params: JsonRpcParams | undefined,
+  length: number,
+): unknown[] {
+  if (!Array.isArray(params) || params.length !== length) {
+    throw new RpcFailure(-32602, `Expected exactly ${length} positional parameters.`);
+  }
+  return params;
+}
+
+function parseInboxHash(value: unknown): string {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
+    throw new RpcFailure(-32602, "Hash must be exactly 32 bytes of 0x-prefixed hexadecimal.");
+  }
+  return value.toLowerCase();
+}
+
 function parseAddress(value: unknown): string {
   if (typeof value !== "string") throw new RpcFailure(-32602, "Invalid account address.");
   try {
@@ -336,6 +783,12 @@ function parseSafeInteger(value: unknown, name: string, maximum: number): number
 
 function toHexQuantity(value: bigint): string {
   return `0x${value.toString(16)}`;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let output = "0x";
+  for (const byte of bytes) output += byte.toString(16).padStart(2, "0");
+  return output;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

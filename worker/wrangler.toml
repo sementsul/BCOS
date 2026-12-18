@@ -2,8 +2,19 @@ name = "bcos-worker-rpc"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
+[vars]
+BSC_CHAIN_ID = "97"
+BCOS_LOGICAL_CHAIN_ID = "31337"
+DOS_INBOX_ADDRESS = ""
+BSC_START_BLOCK = ""
+BSC_CONFIRMATIONS = "15"
+BSC_MAX_BLOCKS_PER_SYNC = "100"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "bcos-state"
 database_id = "00000000-0000-0000-0000-000000000001"
 migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/5 * * * *"]
