@@ -30,7 +30,7 @@ This directory is the isolated TypeScript workspace for the prototype described 
 
 ### Current progress
 
-The initial Stage 2 foundation is in place: a 1 MiB real-mode memory buffer with isolated snapshot/fork operations, 20-bit segment:offset conversion, and a bigint gas meter that stops at the configured limit. The current tests cover memory boundaries, snapshot isolation, little-endian words, and gas exhaustion. Instruction decoding, DOS boot, INT 60h, RPC, BSC synchronization, and state persistence are not implemented yet.
+The initial Stage 2 foundation is in place: a 1 MiB real-mode memory buffer with isolated snapshot/fork operations, 20-bit segment:offset conversion, bigint gas accounting, and a small instruction interpreter for `NOP`, `MOV r16, imm16`, `INT imm8`, and `HLT`. The current tests cover memory boundaries, snapshot isolation, little-endian words, gas exhaustion, deterministic execution, and explicit failures for unsupported instructions/interrupts. The full 8086/80286 instruction set, DOS boot, INT 60h services, RPC, BSC synchronization, and state persistence are not implemented yet.
 
 ### Stage 2 — 8086/80286 emulator and INT 60h
 

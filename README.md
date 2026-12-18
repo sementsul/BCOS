@@ -14,7 +14,7 @@ This project is at the early prototype stage. BSC transaction envelopes, logical
 
 ## Current implementation
 
-The TypeScript core currently provides an isolated 1 MiB real-mode memory snapshot/fork primitive, 20-bit segment:offset address conversion, and gas-limit accounting with an explicit out-of-gas error. It is not yet a complete 8086/80286 emulator, DOS boot process, or RPC node.
+The TypeScript core currently provides isolated 1 MiB real-mode memory snapshots/forks, 20-bit segment:offset address conversion, gas-limit accounting, and a deliberately small deterministic CPU instruction subset (`NOP`, `MOV r16, imm16`, `INT imm8`, `HLT`). It is not yet a complete 8086/80286 emulator, DOS boot process, or RPC node.
 
 ## Development
 
