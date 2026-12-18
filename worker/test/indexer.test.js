@@ -62,6 +62,8 @@ class FakeD1 {
   events = new Map();
   accounts = new Map();
   storage = new Map();
+  replayGenesisAccounts = new Map();
+  replayGenesisStorage = new Map();
   derivedMeta = null;
   derivedTransactions = new Map();
   derivedReceipts = new Map();
@@ -123,6 +125,12 @@ class FakeD1 {
   }
 
   async all(statement) {
+    if (statement.query.includes("FROM replay_genesis_accounts")) {
+      return { results: [...this.replayGenesisAccounts.values()] };
+    }
+    if (statement.query.includes("FROM replay_genesis_storage")) {
+      return { results: [...this.replayGenesisStorage.values()] };
+    }
     if (statement.query.includes("FROM accounts")) {
       return { results: [...this.accounts.values()] };
     }
@@ -494,7 +502,7 @@ test("rejects logs whose block hash is not canonical", async () => {
 test("derives native BNB state and receipt data from an indexed signed envelope", async () => {
   const db = new FakeD1();
   db.checkpoints.set(50, { block_number: 50, block_hash: blockHash(50) });
-  db.accounts.set("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf", {
+  db.replayGenesisAccounts.set("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf", {
     address: "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
     balance: "1000000000000000000",
     nonce: "0",
@@ -528,6 +536,18 @@ test("derives native BNB state and receipt data from an indexed signed envelope"
   assert.equal(db.derivedTransactions.size, 1);
   assert.equal(db.derivedReceipts.size, 1);
   assert.equal(db.derivedBlocks.size, 2);
+  assert.equal(db.accounts.get("0x1111111111111111111111111111111111111111").balance, "123");
+  assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "1");
+
+  const restarted = await deriveInboxState(db, "97");
+  assert.deepEqual(
+    {
+      logicalBlocks: restarted.logicalBlocks,
+      transactions: restarted.transactions,
+      receipts: restarted.receipts,
+    },
+    { logicalBlocks: 1, transactions: 1, receipts: 1 },
+  );
   assert.equal(db.accounts.get("0x1111111111111111111111111111111111111111").balance, "123");
   assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "1");
 });

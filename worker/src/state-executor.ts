@@ -62,7 +62,7 @@ export async function deriveInboxState(
     throw new Error("BCOS_LOGICAL_CHAIN_ID exceeds 256 bits.");
   }
 
-  const [checkpoint, transactionRows, accountRows, storageRows] = await Promise.all([
+  const [checkpoint, transactionRows, genesisAccountRows, genesisStorageRows] = await Promise.all([
     db.prepare(
       "SELECT block_number, block_hash FROM indexer_checkpoints ORDER BY block_number DESC LIMIT 1",
     ).first<CheckpointRow>(),
@@ -73,10 +73,10 @@ export async function deriveInboxState(
        ORDER BY block_number ASC, log_index ASC, transaction_hash ASC`,
     ).all<IndexedTransactionRow>().then((result) => result.results),
     db.prepare(
-      "SELECT address, balance, nonce, code FROM accounts",
+      "SELECT address, balance, nonce, code FROM replay_genesis_accounts",
     ).all<AccountRow>().then((result) => result.results),
     db.prepare(
-      "SELECT address, slot, value FROM contract_storage",
+      "SELECT address, slot, value FROM replay_genesis_storage",
     ).all<StorageRow>().then((result) => result.results),
   ]);
 
@@ -85,13 +85,13 @@ export async function deriveInboxState(
   const state = new StateManager();
   const setup = state.beginTransaction();
 
-  for (const account of accountRows) {
+  for (const account of genesisAccountRows) {
     const address = normalizeAddress(account.address);
     setup.setBalance(address, parseDatabaseUint(account.balance, "balance"));
     setup.setNonce(address, parseDatabaseUint(account.nonce, "nonce"));
     setup.setCode(address, parseHexBytes(account.code, "account code"));
   }
-  for (const storage of storageRows) {
+  for (const storage of genesisStorageRows) {
     setup.setStorage(
       normalizeAddress(storage.address),
       normalizeHexWord(storage.slot, "storage slot"),
@@ -106,7 +106,6 @@ export async function deriveInboxState(
   const genesisParent = `0x${"0".repeat(64)}`;
   const genesisHash = derivedBlockHash(logicalChainId, 0n, genesisParent, Uint8Array.of());
   let parentBlockHash = genesisHash;
-  const touchedAddresses = new Set<string>();
   statements.push(
     db.prepare(
       "DELETE FROM derived_transactions",
@@ -146,9 +145,6 @@ export async function deriveInboxState(
     }
     if (decoded.hash !== row.event_key.toLowerCase()) continue;
 
-    touchedAddresses.add(decoded.sender);
-    if (decoded.to !== null) touchedAddresses.add(decoded.to);
-    touchedAddresses.add(FEE_RECIPIENT);
     logicalBlockNumber += 1n;
     const root = state.beginTransaction();
     let success = false;
@@ -173,7 +169,6 @@ export async function deriveInboxState(
       try {
         if (decoded.to === null) {
           contractAddress = derivedContractAddress(decoded.sender, decoded.nonce);
-          touchedAddresses.add(contractAddress);
           nested.setCode(contractAddress, decoded.data);
           nested.transfer(decoded.sender, contractAddress, decoded.value);
           gasUsed += BigInt(decoded.data.length) * 200n;
@@ -308,7 +303,7 @@ export async function deriveInboxState(
   );
 
   await batchStatements(db, statements);
-  await persistAccounts(db, state, touchedAddresses);
+  await persistAccounts(db, state);
 
   return {
     logicalBlocks: Number(logicalBlockNumber),
@@ -322,7 +317,6 @@ export async function deriveInboxState(
 async function persistAccounts(
   db: D1Database,
   state: StateManager,
-  touchedAddresses: ReadonlySet<string>,
 ): Promise<void> {
   const statements: D1PreparedStatement[] = [
     db.prepare("DELETE FROM accounts"),
@@ -330,13 +324,12 @@ async function persistAccounts(
   ];
   await db.batch(statements);
 
-  for (const address of touchedAddresses) {
-    const account = state.getAccount(address);
+  for (const account of state.getAllAccounts()) {
     statements.push(
       db.prepare(
         "INSERT INTO accounts (address, balance, nonce, code) VALUES (?, ?, ?, ?)",
       ).bind(
-        address,
+        account.address,
         account.balance.toString(10),
         account.nonce.toString(10),
         bytesToHex(account.code),
@@ -346,7 +339,7 @@ async function persistAccounts(
       statements.push(
         db.prepare(
           "INSERT INTO contract_storage (address, slot, value) VALUES (?, ?, ?)",
-        ).bind(address, slot, value),
+        ).bind(account.address, slot, value),
       );
     }
   }

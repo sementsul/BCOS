@@ -75,6 +75,12 @@ export class StateManager {
     return this.getAccount(address).storage.get(normalizedKey) ?? ZERO_STORAGE_WORD;
   }
 
+  getAllAccounts(): readonly AccountSnapshot[] {
+    return [...this.accounts.values()]
+      .sort((left, right) => left.address.localeCompare(right.address))
+      .map((account) => toSnapshot(account));
+  }
+
   private commitChanges(
     baseRevision: number,
     changes: ReadonlyMap<string, AccountChange>,
