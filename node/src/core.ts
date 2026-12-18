@@ -63,5 +63,7 @@ export {
   MINIMUM_LIQUIDITY,
   quote,
 } from "./dex-math.js";
+export { BcosDex } from "./dex.js";
+export type { BcosDexLog } from "./dex.js";
 export { createDosNode, DosNode, executeComInTransaction } from "./sdk.js";
 export type { ComCallContext, ComSimulationResult, DosNodeOptions, SimulateComOptions } from "./sdk.js";
