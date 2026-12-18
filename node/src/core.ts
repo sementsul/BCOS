@@ -53,5 +53,15 @@ export { decodeRlp, encodeRlp } from "./rlp.js";
 export type { RlpValue } from "./rlp.js";
 export { decodeSignedTransaction, TransactionDecodeError } from "./transaction.js";
 export type { AccessListEntry, DecodedSignedTransaction } from "./transaction.js";
+export {
+  AMM_FEE_DENOMINATOR,
+  AMM_FEE_NUMERATOR,
+  getAmountIn,
+  getAmountOut,
+  getAmountsForLiquidity,
+  getLiquidityMinted,
+  MINIMUM_LIQUIDITY,
+  quote,
+} from "./dex-math.js";
 export { createDosNode, DosNode } from "./sdk.js";
 export type { ComCallContext, ComSimulationResult, DosNodeOptions, SimulateComOptions } from "./sdk.js";

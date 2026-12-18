@@ -38,6 +38,8 @@ The in-memory account/nonce/code/storage manager, loopback Node RPC, and Cloudfl
 
 The Node core has a strict RLP codec and a signed-transaction decoder for EIP-155-protected Legacy and EIP-1559 transactions. It checks canonical encoding, chain ID, fee bounds, and low-`s` signatures, then recovers the sender and calculates signing/transaction hashes. The local executor provides no standard typed transaction support beyond EIP-1559 and Legacy, and its block/receipt records are prototype-only rather than EVM consensus artifacts. Decoder hashes and recovered addresses are checked against independent ethers-generated fixtures.
 
+The package also exports reference constant-product AMM math for quote, exact-input/exact-output swaps with a 0.3% fee, and LP mint/burn amount calculations. These checked U256 helpers are a tested math foundation only; they are not deployed `.COM` DEX contracts and do not implement ERC-20 or pool storage/events.
+
 ### INT 60h syscall ABI in the current emulator
 
 `createInt60Handler()` is exported by the package. The syscall number is `AH`; `CF` is set and `AX=1` on a rejected/unsupported operation. Integer words below use 32-byte, big-endian EVM representation unless specified otherwise.
