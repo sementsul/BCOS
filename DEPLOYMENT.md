@@ -54,6 +54,26 @@ The output includes the artifact ID and complete-file digest. Indexers must coll
 
 The current transaction envelope is the exact byte string of a chain-protected Legacy or EIP-1559 BCOS transaction; `logicalTransactionHash` is `keccak256(envelope)`. The `sender` indexed in `DosTransaction` is the BSC carrier submitter (`msg.sender`), not the logical BCOS signer recovered from the envelope. Confirmed events are indexed in BSC block/log order. This defines data publication and inspection only: duplicate-carrier policy and the mapping from event order to BCOS nonces, logical blocks, receipts, and gas accounting are not implemented.
 
+## Retrieve and execute a deployed BCOS artifact
+
+After all `ArtifactChunk` events are indexed, the Worker can reconstruct the artifact:
+
+```powershell
+$body = '{"jsonrpc":"2.0","id":1,"method":"bcos_getVerifiedArtifact","params":{"artifactId":"0x<artifact-id>"}}'
+Invoke-RestMethod -Uri "https://<worker>.workers.dev/" -Method Post -ContentType "application/json" -Body $body
+```
+
+The response is returned only after the chunk indexes, chunk count, manifest hash, and complete-file Keccak-256 are all consistent. Missing, duplicate, conflicting, or truncated chunks are rejected.
+
+For a verified `.COM` artifact, execute it in the Worker CPU subset:
+
+```powershell
+$body = '{"jsonrpc":"2.0","id":2,"method":"bcos_executeArtifact","params":{"artifactId":"0x<artifact-id>","gasLimit":"0x186a0","instructionLimit":100000}}'
+Invoke-RestMethod -Uri "https://<worker>.workers.dev/" -Method Post -ContentType "application/json" -Body $body
+```
+
+This is portable `.COM` execution, not a DOS boot, and it does not execute arbitrary `.SYS`, `.EXE`, or OS image payloads. The Worker currently uses a bounded subset of 8086 instructions and INT 60h services.
+
 ## RPC
 
 The repository includes a **limited local Node chain simulator** and a separate diagnostic Worker RPC; neither is an EVM-compatible or production chain RPC. Node accepts chain-protected Legacy/EIP-1559 transactions on an ephemeral local chain, supports native transfers and `.COM` deployment/calls, and returns synthetic blocks, receipts, logs, and fee history. It defaults to chain ID 31337, keeps state only in memory, and does not broadcast to BSC. Worker exposes `bcos_simulateCom`, read-only account methods, inbox-event paging, signed-envelope inspection, derived native-transfer receipts, and limited derived block/transaction queries. The scheduled indexer verifies envelope Keccak hashes, indexes confirmed events after a confirmation delay, derives only its currently implemented replay subset, and rewinds derived/indexed data to a stored checkpoint if its canonical block hash changes. Do not point MetaMask or production bots at these endpoints.

@@ -6,6 +6,7 @@ import {
   normalizeAddress,
   decodeSignedTransaction,
   TransactionDecodeError,
+  keccak256Hex,
   ZERO_STORAGE_WORD,
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
@@ -271,6 +272,12 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   if (request.method === "bcos_getDecodedTransaction") {
     return getDecodedTransaction(request.params, env);
   }
+  if (request.method === "bcos_getVerifiedArtifact") {
+    return getVerifiedArtifact(request.params, env);
+  }
+  if (request.method === "bcos_executeArtifact") {
+    return executeArtifact(request.params, env);
+  }
   if (request.method === "eth_getBalance") {
     const [address] = getPositionalParams(request.params, 2);
     const row = await env.DB.prepare("SELECT balance FROM accounts WHERE address = ?")
@@ -329,6 +336,132 @@ interface InboxEventCursor {
   blockNumber: number;
   logIndex: number;
   transactionHash: string;
+}
+
+async function getVerifiedArtifact(
+  paramsValue: JsonRpcParams | undefined,
+  env: Env,
+): Promise<unknown> {
+  const artifactId = getArtifactId(paramsValue);
+  const rows = await env.DB.prepare(
+    `SELECT event_key, event_data
+     FROM inbox_events
+     WHERE event_type = 'artifact_chunk' AND event_key = ?`,
+  ).bind(artifactId).all<InboxEventRow>();
+
+  if (rows.results.length === 0) return null;
+  const chunks = new Map<number, { artifactHash: string; chunkCount: number; bytes: Uint8Array }>();
+  let expectedHash: string | undefined;
+  let expectedCount: number | undefined;
+
+  for (const row of rows.results) {
+    const data = parseStoredEventData(row.event_data);
+    if (!isRecord(data) ||
+      typeof data.artifactHash !== "string" ||
+      typeof data.chunkIndex !== "number" ||
+      typeof data.chunkCount !== "number" ||
+      typeof data.data !== "string") {
+      throw new Error("Stored BSC artifact chunk is malformed.");
+    }
+    if (!/^0x[0-9a-fA-F]{64}$/.test(data.artifactHash)) {
+      throw new Error("Stored artifact hash is malformed.");
+    }
+    const artifactHash = data.artifactHash.toLowerCase();
+    if (expectedHash === undefined) expectedHash = artifactHash;
+    if (artifactHash !== expectedHash) {
+      throw new RpcFailure(-32000, "Artifact contains conflicting chunk hashes.");
+    }
+    if (!Number.isSafeInteger(data.chunkIndex) ||
+      data.chunkIndex < 0 ||
+      !Number.isSafeInteger(data.chunkCount) ||
+      data.chunkCount < 1 ||
+      data.chunkCount > 4096 ||
+      data.chunkIndex >= data.chunkCount) {
+      throw new RpcFailure(-32000, "Artifact chunk metadata is malformed.");
+    }
+    if (expectedCount === undefined) expectedCount = data.chunkCount;
+    if (data.chunkCount !== expectedCount) {
+      throw new RpcFailure(-32000, "Artifact contains conflicting chunk counts.");
+    }
+    if (chunks.has(data.chunkIndex)) {
+      throw new RpcFailure(-32000, "Artifact contains duplicate chunk indexes.");
+    }
+    const bytes = parseHexBytes(data.data, "artifact chunk");
+    if (bytes.length === 0 || bytes.length > 12_000) {
+      throw new RpcFailure(-32000, "Artifact chunk size is invalid.");
+    }
+    chunks.set(data.chunkIndex, { artifactHash, chunkCount: data.chunkCount, bytes });
+  }
+
+  if (expectedCount === undefined || expectedHash === undefined) return null;
+  if (chunks.size !== expectedCount) {
+    throw new RpcFailure(-32000, `Artifact is incomplete: received ${chunks.size} of ${expectedCount} chunks.`);
+  }
+
+  const payloadParts: Uint8Array[] = [];
+  for (let index = 0; index < expectedCount; index += 1) {
+    const chunk = chunks.get(index);
+    if (chunk === undefined) {
+      throw new RpcFailure(-32000, `Artifact is missing chunk ${index}.`);
+    }
+    payloadParts.push(chunk.bytes);
+  }
+  const payload = concatHexBytes(payloadParts);
+  const computedHash = keccak256Hex(payload);
+  if (computedHash !== expectedHash) {
+    throw new RpcFailure(-32000, "Artifact content hash does not match the on-chain manifest.");
+  }
+
+  return {
+    artifactId,
+    artifactHash: expectedHash,
+    chunkCount: expectedCount,
+    byteLength: payload.length,
+    data: bytesToHex(payload),
+  };
+}
+
+async function executeArtifact(
+  paramsValue: JsonRpcParams | undefined,
+  env: Env,
+): Promise<unknown> {
+  const params = getObjectParams(paramsValue);
+  const artifactId = getArtifactId(params);
+  const artifact = await getVerifiedArtifact({ artifactId }, env);
+  if (artifact === null) {
+    throw new RpcFailure(-32000, "Verified artifact is not available.");
+  }
+  if (!isRecord(artifact) || typeof artifact.data !== "string") {
+    throw new Error("Verified artifact response is malformed.");
+  }
+  if (artifact.data.length > 2 + MAX_COM_PROGRAM_SIZE * 2) {
+    throw new RpcFailure(-32000, "Artifact exceeds the portable COM program size.");
+  }
+  return simulateCom({
+    code: artifact.data,
+    commandTail: params.commandTail,
+    gasLimit: params.gasLimit,
+    instructionLimit: params.instructionLimit,
+  });
+}
+
+function getArtifactId(paramsValue: JsonRpcParams | undefined): string {
+  const params = getObjectParams(paramsValue);
+  if (typeof params.artifactId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(params.artifactId)) {
+    throw new RpcFailure(-32602, "artifactId must be a 32-byte 0x-prefixed hex value.");
+  }
+  return params.artifactId.toLowerCase();
+}
+
+function concatHexBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const length = parts.reduce((total, part) => total + part.length, 0);
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
 }
 
 async function getInboxEvents(

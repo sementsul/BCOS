@@ -140,6 +140,14 @@ class FakeD1 {
     }
     if (statement.query.includes("FROM inbox_events")) {
       let events = [...this.events.values()];
+      if (statement.query.includes("event_type = 'artifact_chunk'")) {
+        const artifactId = statement.values[0];
+        return {
+          results: events
+            .filter((event) => event.event_type === "artifact_chunk" && event.event_key === artifactId)
+            .sort((left, right) => left.block_number - right.block_number || left.log_index - right.log_index),
+        };
+      }
       if (statement.query.includes("WHERE event_type = 'transaction'")) {
         return {
           results: events
@@ -522,4 +530,80 @@ test("derives native BNB state and receipt data from an indexed signed envelope"
   assert.equal(db.derivedBlocks.size, 2);
   assert.equal(db.accounts.get("0x1111111111111111111111111111111111111111").balance, "123");
   assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "1");
+});
+
+test("reassembles and executes only verified BSC artifact chunks", async () => {
+  const db = new FakeD1();
+  const artifactId = ARTIFACT_ID;
+  const payload = "0xb83412f4";
+  const artifactHash = keccak256Hex(Uint8Array.from([0xb8, 0x34, 0x12, 0xf4]));
+
+  db.events.set(`${artifactId}:0`, {
+    transaction_hash: `0x${"1".repeat(64)}`,
+    log_index: 0,
+    block_number: 50,
+    block_hash: blockHash(50),
+    event_type: "artifact_chunk",
+    event_key: artifactId,
+    event_data: JSON.stringify({
+      artifactHash,
+      chunkIndex: 0,
+      chunkCount: 1,
+      data: payload,
+    }),
+  });
+
+  const env = createEnv(db);
+  const verifiedResponse = await handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "bcos_getVerifiedArtifact",
+      params: { artifactId },
+    }),
+  }), env);
+  const verified = await verifiedResponse.json();
+  assert.equal(verified.result.artifactHash, artifactHash);
+  assert.equal(verified.result.byteLength, 4);
+  assert.equal(verified.result.data, payload);
+
+  const executeResponse = await handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "bcos_executeArtifact",
+      params: { artifactId, gasLimit: "0x2", instructionLimit: 10 },
+    }),
+  }), env);
+  const executed = await executeResponse.json();
+  assert.equal(executed.result.halted, true);
+  assert.equal(executed.result.registers.ax, "0x1234");
+
+  db.events.clear();
+  db.events.set(`${artifactId}:0`, {
+    transaction_hash: `0x${"2".repeat(64)}`,
+    log_index: 0,
+    block_number: 51,
+    block_hash: blockHash(51),
+    event_type: "artifact_chunk",
+    event_key: artifactId,
+    event_data: JSON.stringify({
+      artifactHash,
+      chunkIndex: 0,
+      chunkCount: 2,
+      data: payload,
+    }),
+  });
+  const incompleteResponse = await handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "bcos_getVerifiedArtifact",
+      params: { artifactId },
+    }),
+  }), env);
+  assert.match((await incompleteResponse.json()).error.message, /incomplete/);
 });
