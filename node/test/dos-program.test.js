@@ -44,6 +44,7 @@ test("COM loader creates a PSP, command tail, stack, and CPU register state", ()
     es: 0x1000,
     ss: 0x1000,
     ip: PROGRAM_SEGMENT_PREFIX_SIZE,
+    flags: 0x0202,
   });
 
   const cpu = new DosCpu(loaded.memory, new GasMeter(2n), { registers: loaded.registers });

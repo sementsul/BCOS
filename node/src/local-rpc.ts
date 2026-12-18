@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 import {
+  CpuDivideError,
   DosCpu,
   InstructionLimitError,
   UnsupportedInterruptError,
@@ -8,7 +9,10 @@ import {
 } from "./cpu.js";
 import { GasMeter, OutOfGasError } from "./gas-meter.js";
 import { loadComProgram, MAX_COM_PROGRAM_SIZE } from "./dos-program.js";
+import { executeComInTransaction } from "./sdk.js";
 import { normalizeAddress, StateManager } from "./state.js";
+import { LocalChain, LocalTransactionError } from "./local-chain.js";
+import { assertU256 } from "./u256.js";
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_GAS_LIMIT = 100_000n;
@@ -48,6 +52,11 @@ export interface LocalRpcOptions {
   maxBodyBytes?: number;
   maxBatchSize?: number;
   state?: StateManager;
+  baseSnapshot?: Uint8Array;
+  chainId?: bigint;
+  blockGasLimit?: bigint;
+  feeRecipient?: string;
+  allocations?: Readonly<Record<string, bigint>>;
 }
 
 class RpcFailure extends Error {
@@ -66,11 +75,40 @@ export function createLocalRpcServer(options: LocalRpcOptions = {}): Server {
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const maxBatchSize = options.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE;
   const state = options.state ?? new StateManager();
-
   if (gasLimit < 0n) throw new RangeError("Gas limit cannot be negative.");
   assertPositiveInteger(instructionLimit, MAX_INSTRUCTION_LIMIT, "Instruction limit");
   assertPositiveInteger(maxBodyBytes, DEFAULT_MAX_BODY_BYTES, "Maximum request size");
   assertPositiveInteger(maxBatchSize, DEFAULT_MAX_BATCH_SIZE, "Maximum batch size");
+
+  const allocations: Record<string, bigint> = Object.create(null) as Record<string, bigint>;
+  if (options.allocations !== undefined) {
+    const normalizedAllocations = new Set<string>();
+    for (const [address, balance] of Object.entries(options.allocations)) {
+      const normalized = normalizeAddress(address);
+      assertU256(balance, "Genesis balance");
+      if (normalizedAllocations.has(normalized)) {
+        throw new TypeError(`Genesis account ${normalized} is specified more than once.`);
+      }
+      normalizedAllocations.add(normalized);
+      allocations[normalized] = balance;
+    }
+  }
+  const localChain = new LocalChain({
+    state,
+    chainId: options.chainId,
+    blockGasLimit: options.blockGasLimit,
+    instructionLimit,
+    baseSnapshot: options.baseSnapshot,
+    feeRecipient: options.feeRecipient,
+    allocations,
+  });
+  if (Object.keys(allocations).length > 0) {
+    const genesis = state.beginTransaction();
+    for (const [address, balance] of Object.entries(allocations)) {
+      genesis.setBalance(address, balance);
+    }
+    genesis.commit();
+  }
 
   return createServer((request, response) => {
     void handleHttpRequest(request, response, {
@@ -79,6 +117,8 @@ export function createLocalRpcServer(options: LocalRpcOptions = {}): Server {
       maxBodyBytes,
       maxBatchSize,
       state,
+      baseSnapshot: options.baseSnapshot,
+      localChain,
     });
   });
 }
@@ -89,6 +129,8 @@ interface ResolvedRpcOptions {
   maxBodyBytes: number;
   maxBatchSize: number;
   state: StateManager;
+  baseSnapshot?: Uint8Array;
+  localChain: LocalChain;
 }
 
 async function handleHttpRequest(
@@ -220,9 +262,13 @@ function processJsonRpcRequest(
     if (error instanceof RpcFailure) {
       return errorResponse(request.id, error.code, error.message);
     }
+    if (error instanceof LocalTransactionError) {
+      return errorResponse(request.id, -32000, error.message);
+    }
     if (
       error instanceof OutOfGasError ||
       error instanceof InstructionLimitError ||
+      error instanceof CpuDivideError ||
       error instanceof UnsupportedInterruptError ||
       error instanceof UnsupportedOpcodeError
     ) {
@@ -235,11 +281,96 @@ function processJsonRpcRequest(
 }
 
 function dispatchMethod(request: JsonRpcRequest, options: ResolvedRpcOptions): unknown {
+  if (request.method === "eth_chainId") return toHexQuantity(options.localChain.chainId);
+  if (request.method === "net_version") return options.localChain.chainId.toString(10);
+  if (request.method === "eth_blockNumber") return toHexQuantity(options.localChain.blockNumber);
+  if (request.method === "eth_gasPrice") return toHexQuantity(2_000_000_000n);
+  if (request.method === "eth_maxPriorityFeePerGas") return toHexQuantity(1_000_000_000n);
+  if (request.method === "eth_syncing") return false;
   if (request.method === "web3_clientVersion") {
     return "bcos-rpc-node/0.1.0-emulator-subset";
   }
   if (request.method === "bcos_simulateCom") {
     return simulateCom(request.params, options);
+  }
+  if (request.method === "eth_call") {
+    return simulateContractCall(request.params, options).returnData;
+  }
+  if (request.method === "eth_estimateGas") {
+    const estimate = simulateContractCall(request.params, options);
+    return toHexQuantity(estimate.gasUsed + estimate.intrinsicGas);
+  }
+  if (request.method === "eth_sendRawTransaction") {
+    const [raw] = getExactPositionalParams(request.params, 1);
+    return options.localChain.sendRawTransaction(parseHexBytes(raw, "raw transaction"));
+  }
+  if (request.method === "eth_getTransactionReceipt") {
+    const [hash] = getExactPositionalParams(request.params, 1);
+    return options.localChain.getReceipt(parseHash(hash));
+  }
+  if (request.method === "eth_getTransactionByHash") {
+    const [hash] = getExactPositionalParams(request.params, 1);
+    return options.localChain.getTransaction(parseHash(hash));
+  }
+  if (request.method === "eth_getBlockByNumber") {
+    const [selector, fullTransactions] = getExactPositionalParams(request.params, 2);
+    if (typeof fullTransactions !== "boolean") {
+      throw new RpcFailure(-32602, "The fullTransactions parameter must be a boolean.");
+    }
+    const number = parseBlockSelector(selector, options.localChain.blockNumber);
+    const block = options.localChain.getBlockByNumber(number);
+    return block === null
+      ? null
+      : {
+        ...block,
+        transactions: fullTransactions === true
+          ? block.transactions.map((hash) => options.localChain.getTransaction(hash))
+          : block.transactions,
+      };
+  }
+  if (request.method === "eth_getBlockByHash") {
+    const [hash, fullTransactions] = getExactPositionalParams(request.params, 2);
+    if (typeof fullTransactions !== "boolean") {
+      throw new RpcFailure(-32602, "The fullTransactions parameter must be a boolean.");
+    }
+    const block = options.localChain.getBlockByHash(parseHash(hash));
+    return block === null
+      ? null
+      : {
+        ...block,
+        transactions: fullTransactions === true
+          ? block.transactions.map((txHash) => options.localChain.getTransaction(txHash))
+          : block.transactions,
+      };
+  }
+  if (request.method === "eth_getTransactionByBlockNumberAndIndex") {
+    const [selector, index] = getExactPositionalParams(request.params, 2);
+    return options.localChain.getTransactionByBlockNumberAndIndex(
+      parseBlockSelector(selector, options.localChain.blockNumber),
+      parseHexQuantity(index, "transaction index"),
+    );
+  }
+  if (request.method === "eth_getTransactionByBlockHashAndIndex") {
+    const [hash, index] = getExactPositionalParams(request.params, 2);
+    return options.localChain.getTransactionByBlockHashAndIndex(
+      parseHash(hash),
+      parseHexQuantity(index, "transaction index"),
+    );
+  }
+  if (request.method === "eth_getBlockTransactionCountByNumber") {
+    const [selector] = getExactPositionalParams(request.params, 1);
+    const block = options.localChain.getBlockByNumber(
+      parseBlockSelector(selector, options.localChain.blockNumber),
+    );
+    return block === null ? null : toHexQuantity(options.localChain.getBlockTransactionCount(block));
+  }
+  if (request.method === "eth_getBlockTransactionCountByHash") {
+    const [hash] = getExactPositionalParams(request.params, 1);
+    const block = options.localChain.getBlockByHash(parseHash(hash));
+    return block === null ? null : toHexQuantity(options.localChain.getBlockTransactionCount(block));
+  }
+  if (request.method === "eth_getLogs") {
+    return getLogs(request.params, options.localChain);
   }
   if (request.method === "eth_getBalance") {
     const [address] = getPositionalParams(request.params, 2);
@@ -301,6 +432,75 @@ function simulateCom(paramsValue: JsonRpcParams | undefined, options: ResolvedRp
   };
 }
 
+function simulateContractCall(
+  paramsValue: JsonRpcParams | undefined,
+  options: ResolvedRpcOptions,
+): { returnData: string; gasUsed: bigint; intrinsicGas: bigint } {
+  if (!Array.isArray(paramsValue) || paramsValue.length < 1 || paramsValue.length > 2) {
+    throw new RpcFailure(-32602, "Expected a call object and optional block tag.");
+  }
+  const callValue = paramsValue[0];
+  const blockTag = paramsValue[1] ?? "latest";
+  if (!isRecord(callValue)) throw new RpcFailure(-32602, "The call transaction must be an object.");
+  if (blockTag !== "latest") throw new RpcFailure(-32602, "Only the latest in-memory state is available.");
+  if (callValue.data !== undefined && callValue.input !== undefined) {
+    throw new RpcFailure(-32602, "Specify either data or input, not both.");
+  }
+
+  const to = parseAddress(callValue.to);
+  const from = callValue.from === undefined
+    ? "0x0000000000000000000000000000000000000000"
+    : parseAddress(callValue.from);
+  const calldata = parseHexBytes(callValue.data ?? callValue.input ?? "0x", "data");
+  const value = callValue.value === undefined ? 0n : parseHexQuantity(callValue.value, "value");
+  const gasLimit = callValue.gas === undefined
+    ? options.gasLimit
+    : parseHexQuantity(callValue.gas, "gas");
+  if (gasLimit > options.gasLimit) {
+    throw new RpcFailure(-32602, "gas cannot exceed the configured RPC gas limit.");
+  }
+
+  const code = options.state.getCode(to);
+  const intrinsicGas = 21_000n + Array.from(calldata).reduce(
+    (total, byte) => total + (byte === 0 ? 4n : 16n),
+    0n,
+  );
+  if (code.length === 0) return { returnData: "0x", gasUsed: 0n, intrinsicGas };
+  const transaction = options.state.beginTransaction();
+  try {
+    if (value > 0n) {
+      try {
+        transaction.transfer(from, to, value);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        throw new RpcFailure(-32000, "Insufficient balance for call value.");
+      }
+    }
+
+    const gas = new GasMeter(gasLimit);
+    const result = executeComInTransaction(transaction, code, gas, {
+      baseSnapshot: options.baseSnapshot,
+      instructionLimit: options.instructionLimit,
+      call: {
+        calldata,
+        contractAddress: to,
+        sender: from,
+        origin: from,
+        value,
+        blockNumber: 0n,
+        timestamp: 0n,
+      },
+    });
+    return {
+      returnData: `0x${Buffer.from(result.returnData ?? new Uint8Array()).toString("hex")}`,
+      gasUsed: result.gasUsed,
+      intrinsicGas,
+    };
+  } finally {
+    transaction.rollback();
+  }
+}
+
 function getObjectParams(params: JsonRpcParams | undefined): Record<string, unknown> {
   if (params === undefined) return {};
   if (!isRecord(params)) {
@@ -320,6 +520,67 @@ function getPositionalParams(
     throw new RpcFailure(-32602, "Only the latest in-memory state is available.");
   }
   return params;
+}
+
+function getExactPositionalParams(
+  params: JsonRpcParams | undefined,
+  expectedLength: number,
+): unknown[] {
+  if (!Array.isArray(params) || params.length !== expectedLength) {
+    throw new RpcFailure(-32602, `Expected exactly ${expectedLength} positional parameters.`);
+  }
+  return params;
+}
+
+function parseHash(value: unknown): string {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
+    throw new RpcFailure(-32602, "Hash must be exactly 32 bytes of 0x-prefixed hexadecimal.");
+  }
+  return value.toLowerCase();
+}
+
+function parseBlockSelector(value: unknown, latest: bigint): bigint {
+  if (value === "latest" || value === "safe" || value === "finalized") return latest;
+  if (value === "earliest") return 0n;
+  try {
+    return parseHexQuantity(value, "block number");
+  } catch {
+    throw new RpcFailure(-32602, "Unsupported block selector.");
+  }
+}
+
+function getLogs(params: JsonRpcParams | undefined, chain: LocalChain): unknown {
+  const [filterValue] = getExactPositionalParams(params, 1);
+  if (!isRecord(filterValue)) throw new RpcFailure(-32602, "Log filter must be an object.");
+  const fromBlock = parseBlockSelector(filterValue.fromBlock ?? "earliest", chain.blockNumber);
+  const toBlock = parseBlockSelector(filterValue.toBlock ?? "latest", chain.blockNumber);
+  if (fromBlock > toBlock) throw new RpcFailure(-32602, "fromBlock must not exceed toBlock.");
+
+  const addressFilter = filterValue.address === undefined
+    ? undefined
+    : Array.isArray(filterValue.address)
+      ? filterValue.address.map(parseAddress)
+      : [parseAddress(filterValue.address)];
+  const topicFilters = filterValue.topics;
+  if (topicFilters !== undefined && (!Array.isArray(topicFilters) || topicFilters.length > 4)) {
+    throw new RpcFailure(-32602, "topics must be an array of at most four entries.");
+  }
+  const normalizedTopics = (topicFilters ?? []).map((filter) => {
+    if (filter === null) return null;
+    const values = Array.isArray(filter) ? filter : [filter];
+    return values.map(parseHash);
+  });
+
+  return chain.getLogs(fromBlock, toBlock).filter((log) => {
+    if (addressFilter !== undefined && !addressFilter.includes(log.address)) return false;
+    for (let index = 0; index < normalizedTopics.length; index += 1) {
+      const filter = normalizedTopics[index];
+      if (filter === undefined || filter === null) continue;
+      const topic = log.topics[index];
+      if (topic === undefined || !filter.includes(topic)) return false;
+    }
+    return true;
+  });
 }
 
 function parseAddress(value: unknown): string {

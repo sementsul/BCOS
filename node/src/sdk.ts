@@ -1,13 +1,29 @@
-import { DosCpu, type CpuRegisters } from "./cpu.js";
-import { GasMeter } from "./gas-meter.js";
+import {
+  CpuDivideError,
+  DosCpu,
+  InstructionLimitError,
+  type CpuRegisters,
+  UnsupportedInterruptError,
+  UnsupportedOpcodeError,
+} from "./cpu.js";
+import { GasMeter, OutOfGasError } from "./gas-meter.js";
 import { loadComProgram } from "./dos-program.js";
-import { StateManager } from "./state.js";
+import {
+  createInt60Handler,
+  type EvmLog,
+  type Int60ExecutionContext,
+  type NestedContractCall,
+  type NestedContractResult,
+} from "./int60.js";
+import { RealModeMemory } from "./memory.js";
+import { StateManager, type StateTransaction } from "./state.js";
 
 const DEFAULT_GAS_LIMIT = 100_000n;
 const DEFAULT_INSTRUCTION_LIMIT = 100_000;
 const MAX_INSTRUCTION_LIMIT = 1_000_000;
 
 export interface DosNodeOptions {
+  baseSnapshot?: Uint8Array;
   gasLimit?: bigint;
   instructionLimit?: number;
   state?: StateManager;
@@ -17,6 +33,20 @@ export interface SimulateComOptions {
   commandTail?: Uint8Array;
   gasLimit?: bigint;
   instructionLimit?: number;
+  call?: ComCallContext;
+}
+
+export interface ComCallContext {
+  calldata?: Uint8Array;
+  contractAddress: string;
+  sender: string;
+  origin: string;
+  value?: bigint;
+  blockNumber?: bigint;
+  timestamp?: bigint;
+  callDepth?: number;
+  maxCallDepth?: number;
+  invokeContract?: (request: NestedContractCall) => NestedContractResult;
 }
 
 export interface ComSimulationResult {
@@ -24,10 +54,13 @@ export interface ComSimulationResult {
   instructionCount: number;
   gasUsed: bigint;
   registers: CpuRegisters;
+  returnData?: Uint8Array;
+  logs?: readonly EvmLog[];
 }
 
 export class DosNode {
   readonly state: StateManager;
+  private readonly baseSnapshot: Uint8Array | undefined;
   private readonly gasLimit: bigint;
   private readonly instructionLimit: number;
 
@@ -35,6 +68,9 @@ export class DosNode {
     this.gasLimit = options.gasLimit ?? DEFAULT_GAS_LIMIT;
     this.instructionLimit = options.instructionLimit ?? DEFAULT_INSTRUCTION_LIMIT;
     this.state = options.state ?? new StateManager();
+    this.baseSnapshot = options.baseSnapshot === undefined
+      ? undefined
+      : new RealModeMemory(options.baseSnapshot).snapshot();
 
     if (this.gasLimit < 0n) throw new RangeError("Gas limit cannot be negative.");
     assertInstructionLimit(this.instructionLimit);
@@ -47,21 +83,109 @@ export class DosNode {
     if (gasLimit < 0n) throw new RangeError("Gas limit cannot be negative.");
     assertInstructionLimit(instructionLimit);
 
-    const loaded = loadComProgram(code, { commandTail: options.commandTail });
     const gas = new GasMeter(gasLimit);
-    const cpu = new DosCpu(loaded.memory, gas, { registers: loaded.registers });
-    const instructionCount = cpu.run(instructionLimit);
-    return {
-      halted: cpu.halted,
-      instructionCount,
-      gasUsed: gas.used,
-      registers: { ...cpu.registers },
-    };
+    const transaction = this.state.beginTransaction();
+    try {
+      return executeComInTransaction(transaction, code, gas, {
+        ...options,
+        instructionLimit,
+        baseSnapshot: this.baseSnapshot,
+      });
+    } finally {
+      transaction.rollback();
+    }
   }
+}
+
+export interface ExecuteComOptions extends SimulateComOptions {
+  baseSnapshot?: Uint8Array;
+}
+
+export function executeComInTransaction(
+  transaction: StateTransaction,
+  code: Uint8Array,
+  gas: GasMeter,
+  options: ExecuteComOptions = {},
+): ComSimulationResult {
+  const startingGas = gas.used;
+  const loaded = loadComProgram(code, {
+    baseSnapshot: options.baseSnapshot,
+    commandTail: options.commandTail,
+  });
+  const call = options.call;
+  const execution: Int60ExecutionContext | undefined = call === undefined ? undefined : {
+    calldata: call.calldata?.slice() ?? new Uint8Array(),
+    contractAddress: call.contractAddress,
+    sender: call.sender,
+    origin: call.origin,
+    value: call.value ?? 0n,
+    blockNumber: call.blockNumber ?? 0n,
+    timestamp: call.timestamp ?? 0n,
+    state: transaction,
+    gas,
+    logs: [],
+    maxCallDepth: call.maxCallDepth,
+    callDepth: call.callDepth,
+    invokeContract: call.invokeContract ?? ((request) => {
+      const nestedCode = request.state.getCode(request.address);
+      if (nestedCode.length === 0) return { success: false, returnData: new Uint8Array() };
+      try {
+        const nested = executeComInTransaction(request.state, nestedCode, request.gas, {
+          instructionLimit: options.instructionLimit,
+          baseSnapshot: options.baseSnapshot,
+          call: {
+            calldata: request.calldata,
+            contractAddress: request.address,
+            sender: request.sender,
+            origin: request.origin,
+            value: request.value,
+            blockNumber: request.blockNumber,
+            timestamp: request.timestamp,
+            callDepth: request.depth,
+            maxCallDepth: request.maxCallDepth,
+          },
+        });
+        return {
+          success: true,
+          returnData: nested.returnData ?? new Uint8Array(),
+          logs: nested.logs,
+        };
+      } catch (error) {
+        if (isVmExecutionFailure(error)) {
+          return { success: false, returnData: new Uint8Array() };
+        }
+        throw error;
+      }
+    }),
+  };
+  const cpu = new DosCpu(loaded.memory, gas, {
+    registers: loaded.registers,
+    interruptHandler: execution === undefined ? undefined : createInt60Handler(execution),
+  });
+  const instructionCount = cpu.run(options.instructionLimit ?? DEFAULT_INSTRUCTION_LIMIT);
+  return {
+    halted: cpu.halted,
+    instructionCount,
+    gasUsed: gas.used - startingGas,
+    registers: { ...cpu.registers },
+    ...(execution === undefined ? {} : {
+      returnData: execution.returnData?.slice() ?? new Uint8Array(),
+      logs: execution.logs.map((log) => ({ ...log, topics: [...log.topics], data: log.data.slice() })),
+    }),
+  };
 }
 
 export function createDosNode(options: DosNodeOptions = {}): DosNode {
   return new DosNode(options);
+}
+
+function isVmExecutionFailure(error: unknown): boolean {
+  return error instanceof OutOfGasError ||
+    error instanceof InstructionLimitError ||
+    error instanceof CpuDivideError ||
+    error instanceof UnsupportedInterruptError ||
+    error instanceof UnsupportedOpcodeError ||
+    error instanceof RangeError;
 }
 
 function assertInstructionLimit(value: number): void {

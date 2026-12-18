@@ -6,16 +6,16 @@ BCOS is an experimental execution client that runs DOS `.COM` contracts in a det
 
 - BNB Smart Chain is the planned source of confirmed artifact and transaction data.
 - Cloudflare Workers is the planned hosted RPC and execution target.
-- The TypeScript execution core runs locally under Node.js with an in-process `createDosNode()` SDK and optional loopback RPC/Docker wrapper; the current simulation is a diagnostic CPU subset, not local `eth_call`.
+- The TypeScript execution core runs locally under Node.js with an in-process `createDosNode()` SDK and optional loopback RPC/Docker wrapper; the RPC has a limited `eth_call`/`eth_estimateGas` path for stored DOS `.COM` code, not EVM bytecode.
 - D1 is planned for rebuildable indexed state; KV is an optional cache, not the authority.
 - Fast-start state snapshots may be hosted on IPFS or BNB Greenfield, but must be verified against a BSC-anchored digest and checkpoint before replaying the chain tail.
 - Historical MS-DOS sources are intentionally not copied into this repository.
 
-This project is at the early prototype stage. BSC transaction envelopes, logical block/receipt mapping, a confirmed-event indexer, and state checkpoint rules still need to be specified before the RPC layer can claim EVM compatibility.
+This project is at the early prototype stage. The Node RPC has a disposable in-memory logical chain for local development; it does not anchor those blocks or transactions to BSC. The BSC carrier-envelope mapping, durable account-state checkpoint rules, and complete execution semantics remain to be implemented before the RPC layer can claim EVM compatibility.
 
 ## Current implementation
 
-The TypeScript core currently provides isolated 1 MiB real-mode memory snapshots/forks, a DOS `.COM`/PSP loader, an in-memory transactional account/storage manager, checked U256 helpers, Ethereum Keccak hashing, gas-limit accounting, and a small deterministic CPU instruction subset (`NOP`, `MOV r16, imm16`, `INT imm8`, `HLT`). It includes a local in-process `createDosNode()` SDK, a loopback-only Node diagnostic RPC, and a Cloudflare Worker adapter exposing limited simulation and read methods. The Worker reads D1, but no indexer currently populates it. The npm package metadata and Dockerfile are prepared; the package and any container image have not been published. This is not yet a complete 8086/80286 emulator, DOS boot process, transaction RPC, or EVM-compatible node.
+The TypeScript core currently provides isolated 1 MiB real-mode snapshots, a `.COM`/PSP loader, transactional account/storage state, checked U256 helpers, Keccak and secp256k1 recovery, and a deterministic 8086 subset including ModRM data access, arithmetic, shifts, multiply/divide, conditional control flow, far/near calls, segment loads, and metered REP string instructions. The typed INT 60h dispatcher covers syscalls `01h`–`0Bh` with nested state rollback and an in-process SDK simulation path. The local-only JSON-RPC can decode and execute signed Legacy/EIP-1559 transfers and `.COM` deployment/calls, then returns receipts and synthetic single-transaction logical blocks; it does not connect to BSC or persist state. The Worker indexes confirmed `DosInbox` events into D1 with checkpoint-based reorg recovery and can validate queried signed envelopes, but does not derive account state or execute transactions. The npm package metadata and Dockerfile are prepared; the package and any container image have not been published. This is not a complete 8086/80286 emulator, DOS boot process, BSC execution client, or EVM-compatible node.
 
 ## Development
 

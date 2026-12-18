@@ -1,0 +1,386 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { keccak256Hex } from "bcos-rpc-node";
+import { handleRequest } from "../dist/index.js";
+import { decodeInboxEvent, syncInboxEvents } from "../dist/indexer.js";
+
+const CONTRACT = "0x2222222222222222222222222222222222222222";
+const ARTIFACT_ID = `0x${"a".repeat(64)}`;
+const ARTIFACT_HASH = `0x${"b".repeat(64)}`;
+const TOPICS = {
+  artifact: eventTopic("ArtifactChunk(bytes32,bytes32,uint32,uint32,bytes)"),
+  transaction: eventTopic("DosTransaction(bytes32,address,bytes)"),
+  snapshot: eventTopic("StateSnapshotAnchored(bytes32,uint64,bytes32,uint32,uint32,string)"),
+};
+
+function eventTopic(signature) {
+  return keccak256Hex(new TextEncoder().encode(signature));
+}
+
+function word(value) {
+  return BigInt(value).toString(16).padStart(64, "0");
+}
+
+function encodeDynamicBytes(bytes) {
+  const content = bytes.slice(2);
+  const length = content.length / 2;
+  const padded = content.padEnd(Math.ceil(content.length / 64) * 64, "0");
+  return `${word(length)}${padded}`;
+}
+
+function encodeArtifactData(chunkIndex, chunkCount, bytes) {
+  return `0x${word(chunkIndex)}${word(chunkCount)}${word(96)}${encodeDynamicBytes(bytes)}`;
+}
+
+function encodeTransactionData(bytes) {
+  return `0x${word(32)}${encodeDynamicBytes(bytes)}`;
+}
+
+function encodeSnapshotData() {
+  const uri = `0x${Buffer.from("ipfs://snapshot").toString("hex")}`;
+  const checkpointHash = `0x${"c".repeat(64)}`;
+  return `0x${word(123)}${checkpointHash.slice(2)}${word(1)}${word(2)}${word(160)}${encodeDynamicBytes(uri)}`;
+}
+
+function makeLog({ block, blockHash, tx = 1, index = 0, topics, data }) {
+  return {
+    address: CONTRACT,
+    blockNumber: `0x${block.toString(16)}`,
+    blockHash,
+    transactionHash: `0x${tx.toString(16).padStart(64, "0")}`,
+    logIndex: `0x${index.toString(16)}`,
+    topics,
+    data,
+  };
+}
+
+class FakeD1 {
+  config = null;
+  checkpoints = new Map();
+  events = new Map();
+
+  prepare(query) {
+    const statement = {
+      query,
+      values: [],
+      bind: (...values) => {
+        statement.values = values;
+        return statement;
+      },
+      first: async () => this.first(statement),
+      all: async () => this.all(statement),
+      run: async () => this.run(statement),
+    };
+    return statement;
+  }
+
+  async batch(statements) {
+    const previous = {
+      config: this.config,
+      checkpoints: new Map(this.checkpoints),
+      events: new Map(this.events),
+    };
+    try {
+      for (const statement of statements) await this.run(statement);
+      return [];
+    } catch (error) {
+      this.config = previous.config;
+      this.checkpoints = previous.checkpoints;
+      this.events = previous.events;
+      throw error;
+    }
+  }
+
+  async first(statement) {
+    if (statement.query.includes("FROM indexer_config")) return this.config;
+    if (statement.query.includes("FROM indexer_checkpoints")) {
+      return this.sortedCheckpoints()[0] ?? null;
+    }
+    throw new Error(`Unexpected first query: ${statement.query}`);
+  }
+
+  async all(statement) {
+    if (statement.query.includes("FROM indexer_checkpoints")) {
+      const before = statement.values[0];
+      const limit = statement.values[1];
+      return {
+        results: this.sortedCheckpoints()
+          .filter((checkpoint) => checkpoint.block_number < before)
+          .slice(0, limit),
+      };
+    }
+    if (statement.query.includes("FROM inbox_events")) {
+      let events = [...this.events.values()];
+      let limit;
+      if (statement.query.includes("transaction_hash > ?")) {
+        const [blockNumber, , logIndex, , transactionHash] = statement.values;
+        events = events.filter((event) =>
+          event.block_number > blockNumber ||
+          (event.block_number === blockNumber &&
+            (event.log_index > logIndex ||
+              (event.log_index === logIndex && event.transaction_hash > transactionHash))),
+        );
+        limit = statement.values[statement.values.length - 1];
+      } else {
+        const fromBlock = statement.values[0];
+        events = events.filter((event) => event.block_number >= fromBlock);
+        limit = statement.values[statement.values.length - 1];
+      }
+      return {
+        results: events
+          .sort((left, right) =>
+            left.block_number - right.block_number ||
+            left.log_index - right.log_index ||
+            left.transaction_hash.localeCompare(right.transaction_hash),
+          )
+          .slice(0, limit),
+      };
+    }
+    throw new Error(`Unexpected all query: ${statement.query}`);
+  }
+
+  async run(statement) {
+    const { query, values } = statement;
+    if (query.startsWith("INSERT INTO indexer_config")) {
+      this.config ??= {
+        id: 1,
+        chain_id: values[0],
+        contract_address: values[1],
+        start_block: values[2],
+      };
+      return {};
+    }
+    if (query.startsWith("INSERT INTO indexer_checkpoints")) {
+      this.checkpoints.set(values[0], { block_number: values[0], block_hash: values[1] });
+      return {};
+    }
+    if (query.startsWith("INSERT INTO inbox_events")) {
+      const [transaction_hash, log_index, block_number, block_hash, event_type, event_key, event_data] = values;
+      this.events.set(`${transaction_hash}:${log_index}`, {
+        transaction_hash,
+        log_index,
+        block_number,
+        block_hash,
+        event_type,
+        event_key,
+        event_data,
+      });
+      return {};
+    }
+    if (query.startsWith("DELETE FROM inbox_events")) {
+      for (const [id, event] of this.events) {
+        if (event.block_number > values[0]) this.events.delete(id);
+      }
+      return {};
+    }
+    if (query.startsWith("DELETE FROM indexer_checkpoints")) {
+      for (const [block, checkpoint] of this.checkpoints) {
+        if (checkpoint.block_number > values[0]) this.checkpoints.delete(block);
+      }
+      return {};
+    }
+    throw new Error(`Unexpected write query: ${query}`);
+  }
+
+  sortedCheckpoints() {
+    return [...this.checkpoints.values()].sort((left, right) => right.block_number - left.block_number);
+  }
+}
+
+function createRpc(blockHashes, logsByRange = () => []) {
+  return async (_url, init) => {
+    const request = JSON.parse(init.body);
+    const [params] = request.params;
+    let result;
+    if (request.method === "eth_chainId") {
+      result = "0x61";
+    } else if (request.method === "eth_blockNumber") {
+      result = "0x32";
+    } else if (request.method === "eth_getBlockByNumber") {
+      const block = Number.parseInt(params.slice(2), 16);
+      result = { number: params, hash: blockHashes.get(block) ?? blockHash(block) };
+    } else if (request.method === "eth_getLogs") {
+      const from = Number.parseInt(params.fromBlock.slice(2), 16);
+      const to = Number.parseInt(params.toBlock.slice(2), 16);
+      result = logsByRange(from, to);
+    } else {
+      throw new Error(`Unexpected RPC method: ${request.method}`);
+    }
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+  };
+}
+
+function blockHash(block) {
+  return `0x${block.toString(16).padStart(64, "0")}`;
+}
+
+function createEnv(db) {
+  return {
+    DB: db,
+    BSC_RPC_URL: "https://bsc-rpc.example/",
+    BSC_CHAIN_ID: "97",
+    DOS_INBOX_ADDRESS: CONTRACT,
+    BSC_START_BLOCK: "10",
+    BSC_CONFIRMATIONS: "5",
+    BSC_MAX_BLOCKS_PER_SYNC: "20",
+  };
+}
+
+test("decodes all DosInbox event formats and verifies transaction envelopes", () => {
+  const artifact = decodeInboxEvent(
+    [TOPICS.artifact, ARTIFACT_ID, ARTIFACT_HASH],
+    encodeArtifactData(1, 2, "0xdeadbeef"),
+  );
+  assert.deepEqual(artifact, {
+    type: "artifact_chunk",
+    key: ARTIFACT_ID,
+    data: { artifactHash: ARTIFACT_HASH, chunkIndex: 1, chunkCount: 2, data: "0xdeadbeef" },
+  });
+
+  const envelope = "0x1234abcd";
+  const logicalHash = keccak256Hex(Uint8Array.from([0x12, 0x34, 0xab, 0xcd]));
+  const sender = `0x${"0".repeat(24)}${"d".repeat(40)}`;
+  const transaction = decodeInboxEvent(
+    [TOPICS.transaction, logicalHash, sender],
+    encodeTransactionData(envelope),
+  );
+  assert.deepEqual(transaction, {
+    type: "transaction",
+    key: logicalHash,
+    data: { sender: `0x${"d".repeat(40)}`, envelope },
+  });
+
+  const snapshot = decodeInboxEvent(
+    [TOPICS.snapshot, `0x${"e".repeat(64)}`],
+    encodeSnapshotData(),
+  );
+  assert.equal(snapshot.type, "snapshot");
+  assert.equal(snapshot.data.checkpointBlock, 123);
+  assert.equal(snapshot.data.contentUri, "ipfs://snapshot");
+
+  assert.throws(
+    () => decodeInboxEvent(
+      [TOPICS.transaction, `0x${"f".repeat(64)}`, sender],
+      encodeTransactionData(envelope),
+    ),
+    /does not match its logical hash/,
+  );
+});
+
+test("indexes confirmed logs and rewinds D1 to a canonical checkpoint after a reorg", async () => {
+  const db = new FakeD1();
+  const hashes = new Map(Array.from({ length: 60 }, (_, block) => [block, blockHash(block)]));
+  const artifactLog = makeLog({
+    block: 12,
+    blockHash: hashes.get(12),
+    topics: [TOPICS.artifact, ARTIFACT_ID, ARTIFACT_HASH],
+    data: encodeArtifactData(0, 1, "0xdeadbeef"),
+  });
+  const oldTransactionEnvelope = "0x1234";
+  const oldTransactionHash = keccak256Hex(Uint8Array.from([0x12, 0x34]));
+  const senderTopic = `0x${"0".repeat(24)}${"d".repeat(40)}`;
+  const oldTransactionLog = makeLog({
+    block: 32,
+    tx: 2,
+    blockHash: hashes.get(32),
+    topics: [TOPICS.transaction, oldTransactionHash, senderTopic],
+    data: encodeTransactionData(oldTransactionEnvelope),
+  });
+  let newChain = false;
+  const fetcher = createRpc(hashes, (from, to) => {
+    if (from <= 12 && to >= 12) return [artifactLog];
+    if (from <= 32 && to >= 32) return [newChain ? makeLog({
+      block: 40,
+      tx: 3,
+      blockHash: hashes.get(40),
+      topics: [TOPICS.transaction, oldTransactionHash, senderTopic],
+      data: encodeTransactionData(oldTransactionEnvelope),
+    }) : oldTransactionLog];
+    return [];
+  });
+  const env = createEnv(db);
+
+  const first = await syncInboxEvents(env, fetcher);
+  assert.deepEqual(first, {
+    indexedFromBlock: 10,
+    indexedToBlock: 45,
+    logsIndexed: 2,
+    rewoundToBlock: null,
+  });
+  assert.deepEqual(db.sortedCheckpoints().map((checkpoint) => checkpoint.block_number), [45, 29]);
+  assert.equal(db.events.size, 2);
+
+  newChain = true;
+  for (let block = 30; block <= 45; block += 1) {
+    hashes.set(block, `0x${"9".repeat(62)}${block.toString(16).padStart(2, "0")}`);
+  }
+  const second = await syncInboxEvents(env, fetcher);
+  assert.deepEqual(second, {
+    indexedFromBlock: 30,
+    indexedToBlock: 45,
+    logsIndexed: 1,
+    rewoundToBlock: 29,
+  });
+  assert.deepEqual(db.sortedCheckpoints().map((checkpoint) => checkpoint.block_number), [45, 29]);
+  assert.equal(db.events.size, 2);
+  assert.ok([...db.events.values()].some((event) => event.block_number === 40));
+  assert.ok(![...db.events.values()].some((event) => event.block_number === 32));
+
+  const response = await handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "bcos_getInboxEvents",
+      params: { fromBlock: "0x0", limit: 1 },
+    }),
+  }), env);
+  const pageOne = await response.json();
+  assert.equal(pageOne.result.events.length, 1);
+  assert.equal(typeof pageOne.result.nextCursor, "string");
+
+  const nextResponse = await handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "bcos_getInboxEvents",
+      params: { cursor: pageOne.result.nextCursor, limit: 1 },
+    }),
+  }), env);
+  const pageTwo = await nextResponse.json();
+  assert.equal(pageTwo.result.events.length, 1);
+  assert.equal(pageTwo.result.nextCursor, null);
+});
+
+test("rejects unconfigured and mismatched BSC networks instead of indexing data", async () => {
+  const db = new FakeD1();
+  await assert.rejects(() => syncInboxEvents({ DB: db }), /BSC_RPC_URL is not configured/);
+
+  const env = createEnv(db);
+  const wrongChain = async (_url, init) => {
+    const request = JSON.parse(init.body);
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: "0x38" }));
+  };
+  await assert.rejects(() => syncInboxEvents(env, wrongChain), /chain ID mismatch/);
+  assert.equal(db.checkpoints.size, 0);
+});
+
+test("rejects logs whose block hash is not canonical", async () => {
+  const db = new FakeD1();
+  const hashes = new Map(Array.from({ length: 60 }, (_, block) => [block, blockHash(block)]));
+  const nonCanonicalLog = makeLog({
+    block: 12,
+    blockHash: `0x${"f".repeat(64)}`,
+    topics: [TOPICS.artifact, ARTIFACT_ID, ARTIFACT_HASH],
+    data: encodeArtifactData(0, 1, "0xdeadbeef"),
+  });
+  const fetcher = createRpc(hashes, (from, to) => from <= 12 && to >= 12 ? [nonCanonicalLog] : []);
+
+  await assert.rejects(() => syncInboxEvents(createEnv(db), fetcher), /non-canonical block 12/);
+  assert.equal(db.events.size, 0);
+  assert.equal(db.checkpoints.size, 0);
+});

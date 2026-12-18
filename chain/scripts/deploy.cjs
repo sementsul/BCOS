@@ -23,10 +23,19 @@ async function main() {
 
   const inbox = await ethers.deployContract("DosInbox");
   await inbox.waitForDeployment();
+  const deploymentTransaction = inbox.deploymentTransaction();
+  if (deploymentTransaction === null) {
+    throw new Error("Contract deployment transaction is unavailable.");
+  }
+  const deploymentReceipt = await deploymentTransaction.wait();
+  if (deploymentReceipt === null || deploymentReceipt.status !== 1) {
+    throw new Error("DosInbox deployment was not confirmed successfully.");
+  }
 
   console.log(`Network: ${network.name} (chain ID ${actualNetwork.chainId})`);
   console.log(`DosInbox: ${await inbox.getAddress()}`);
-  console.log(`Deployment transaction: ${inbox.deploymentTransaction()?.hash}`);
+  console.log(`Deployment transaction: ${deploymentReceipt.hash}`);
+  console.log(`Deployment block: ${deploymentReceipt.blockNumber}`);
 }
 
 main().catch((error) => {

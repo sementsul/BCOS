@@ -2,7 +2,7 @@
 
 ## Important status
 
-This repository is an early prototype, not a complete BCOS blockchain or production RPC. The implemented BSC component is a data inbox contract that publishes artifact chunks, transaction envelopes, and snapshot anchors. The current emulator only executes a small instruction subset. The Worker RPC entrypoint and D1 schema exist, but there is no BSC event indexer, D1 state writer, transaction verifier/executor, DEX, or complete 8086/DOS runtime yet.
+This repository is an early prototype, not a complete BCOS blockchain or production RPC. The BSC data inbox publishes artifact chunks, transaction envelopes, and snapshot anchors. The Worker has a scheduled event indexer and D1 stores those confirmed events with checkpoint-based reorg recovery. It can verify a queried transaction envelope's signature, but still has no D1 account-state writer or transaction executor, DEX, or complete 8086/DOS runtime. The Node RPC now has a separate ephemeral local execution model; its synthetic blocks are not BSC blocks.
 
 BNB Smart Chain is an existing network; this project deploys a BCOS inbox contract to it. Do not deploy to mainnet or publish proprietary data until the complete protocol, costs, and retention requirements have been reviewed. The steps below deploy only to BSC Testnet.
 
@@ -34,7 +34,7 @@ $env:DEPLOYER_PRIVATE_KEY = "0x<testnet-wallet-private-key>"
 npm run deploy:testnet
 ```
 
-The deploy script checks that the active chain ID is `97` before broadcasting. Save the printed contract address and deployment transaction hash. Verify the address and transaction with a BSC Testnet block explorer before using the inbox.
+The deploy script checks that the active chain ID is `97` before broadcasting. Save the printed contract address, deployment transaction hash, and deployment block number. Verify the address and transaction with a BSC Testnet block explorer before using the inbox.
 
 ## Publish an artifact to the testnet inbox
 
@@ -52,9 +52,12 @@ The output includes the artifact ID and complete-file digest. Indexers must coll
 
 `DosInbox.submitTransaction()` currently records an opaque envelope and its hash. It does not validate signatures or execute the transaction. `anchorSnapshot()` verifies a recent BSC checkpoint block hash and emits a snapshot URI and metadata, but snapshot creation, retrieval, and restore are not implemented.
 
+The current transaction envelope is the exact byte string of a chain-protected Legacy or EIP-1559 BCOS transaction; `logicalTransactionHash` is `keccak256(envelope)`. The `sender` indexed in `DosTransaction` is the BSC carrier submitter (`msg.sender`), not the logical BCOS signer recovered from the envelope. Confirmed events are indexed in BSC block/log order. This defines data publication and inspection only: duplicate-carrier policy and the mapping from event order to BCOS nonces, logical blocks, receipts, and gas accounting are not implemented.
+
 ## RPC
 
-The repository includes runnable **diagnostic JSON-RPC endpoints**, not an EVM-compatible chain RPC. Both Node and Worker expose `web3_clientVersion`, the custom `bcos_simulateCom` method, and `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`, and `eth_getStorageAt`. Node reads injected in-memory state; the Worker reads D1. The Worker executes only the current CPU subset and has no transaction submission, block/receipt model, D1 writer, BSC synchronization, or historical block state. Do not point MetaMask or production bots at these endpoints.
+The repository includes a **limited local Node chain simulator** and a separate diagnostic Worker RPC; neither is an EVM-compatible or production chain RPC. Node accepts chain-protected Legacy/EIP-1559 transactions on an ephemeral local chain, supports native transfers and `.COM` deployment/calls, and returns synthetic blocks, receipts, and logs. It defaults to chain ID 31337, keeps state only in memory, and does not broadcast to BSC. Its CPU subset, fee schedule, and block model are not EVM consensus. Worker exposes `web3_clientVersion`, the custom `bcos_simulateCom` method, read-only account methods from D1, `bcos_getInboxEvents`, and `bcos_getDecodedTransaction`; it does not execute transaction envelopes or derive account state. The decoded-transaction method verifies an indexed envelope's signature against `BCOS_LOGICAL_CHAIN_ID` and reports the logical sender separately from the BSC carrier submitter. The scheduled indexer verifies envelope Keccak hashes, indexes configured events after a confirmation delay, and rewinds to a stored checkpoint if its canonical block hash changes. Do not point MetaMask or production bots at these endpoints.
+Configure `BSC_CHAIN_ID` for the carrier network and `BCOS_LOGICAL_CHAIN_ID` for the signed BCOS transactions; they are independent IDs. `bcos_getDecodedTransaction` takes `{ "hash": "0x<logical-transaction-hash>" }`, returns `null` before that envelope has been indexed, and only returns decoded details when the embedded signature and logical chain ID validate. This is inspection only: it does not mean the transaction has executed or changed D1 balances.
 
 Start the local diagnostic server in a separate PowerShell window:
 
@@ -63,8 +66,12 @@ cd node
 npm ci
 $env:BCOS_RPC_HOST = "127.0.0.1"
 $env:BCOS_RPC_PORT = "8545"
+$env:BCOS_CHAIN_ID = "31337"
+$env:BCOS_GENESIS_ALLOCATIONS = '{"0x<local-account-address>":"1000000000000000000"}'
 npm run rpc
 ```
+
+`BCOS_GENESIS_ALLOCATIONS` is an optional JSON object mapping addresses to initial wei balances (canonical decimal or `0x` strings). This creates test-only balances in the in-memory local chain; they are not real BNB and disappear when the process exits. Use the same `BCOS_CHAIN_ID` in the wallet/bot.
 
 In another window, verify it using a tiny `.COM` byte sequence (`MOV AX,1234h; HLT`):
 
@@ -73,7 +80,7 @@ $body = '{"jsonrpc":"2.0","id":1,"method":"bcos_simulateCom","params":{"code":"0
 Invoke-RestMethod -Uri "http://127.0.0.1:8545/" -Method Post -ContentType "application/json" -Body $body
 ```
 
-The Node server binds only to `127.0.0.1` or `::1` by default, limits request bodies/batch sizes, and reports unsupported opcodes rather than silently emulating them. The in-process SDK is exported as `createDosNode()` from the `bcos-rpc-node` package; the package is not yet published on npm. Its `simulateCom()` method is diagnostic and not an `eth_call` substitute.
+The Node server binds only to `127.0.0.1` or `::1` by default, limits request bodies/batch sizes, and reports unsupported opcodes rather than silently emulating them. The in-process SDK is exported as `createDosNode()` from the `bcos-rpc-node` package; the package is not yet published on npm. The local RPC supports signed transaction submission, receipts/log queries, and `eth_call`/`eth_estimateGas` for stored DOS `.COM` programs, with nested calls and rollback. Its custom instruction/syscall gas is not EVM gas, and it does not execute EVM bytecode or synchronize with BSC.
 
 To run the diagnostic server in Docker, build from the repository root and publish only to the host loopback interface:
 
@@ -109,7 +116,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8787/" -Method Post -ContentType "appli
 
 ## Deploy the Worker and D1 to Cloudflare
 
-This deploys the current diagnostic adapter only. It will return zero/empty account data until a separately implemented indexer writes D1; it is not synchronized with BSC and does not accept transactions.
+This deploys the diagnostic adapter and its inbox-event indexer. Account reads remain zero/empty until a separate execution/state indexer is implemented; the event indexer does not accept RPC transactions.
 
 1. Install the Worker dependencies and authenticate with Wrangler:
 
@@ -130,7 +137,18 @@ This deploys the current diagnostic adapter only. It will return zero/empty acco
 
    Copy the returned UUID into `database_id` in `worker/wrangler.toml`, replacing the all-zero placeholder. Do not commit credentials; Wrangler manages its own login.
 
-3. Apply the schema and deploy:
+3. Configure the inbox and BSC connection before deploying:
+
+   - In `worker/wrangler.toml`, set `DOS_INBOX_ADDRESS` to the verified testnet contract and `BSC_START_BLOCK` to the deployment block printed by the deploy script. Keep `BSC_CHAIN_ID` at `97` for testnet.
+   - Store the provider URL as a Worker secret so API keys are not committed:
+
+     ```powershell
+     npx wrangler secret put BSC_RPC_URL
+     ```
+
+     Enter an HTTPS BSC Testnet RPC URL when Wrangler prompts. Set `BSC_CONFIRMATIONS` and `BSC_MAX_BLOCKS_PER_SYNC` conservatively for the chosen provider. The indexer processes at most 500 matching logs per D1 batch and retains 128 checkpoints for automatic reorg recovery; deeper reorgs stop indexing for operator review.
+
+4. Apply the schema and deploy:
 
    ```powershell
    npx wrangler d1 migrations apply bcos-state --remote
@@ -139,6 +157,6 @@ This deploys the current diagnostic adapter only. It will return zero/empty acco
 
    Wrangler prints the public Worker URL. Test it using the `web3_clientVersion` request above, replacing the local URL with the printed HTTPS URL. Cloud deployment and D1 costs/limits are governed by the selected Cloudflare account.
 
-Do not treat this deployment as a production bot RPC. It currently does not implement `eth_call`, `eth_sendRawTransaction`, transaction signatures, block/receipt queries, BSC synchronization, reorg handling, or a DEX. No mainnet deployment or artifact publication is performed by these steps.
+Do not treat this deployment as a production bot RPC. The Worker does not implement `eth_call`, `eth_sendRawTransaction`, transaction signatures, block/receipt queries, account-state synchronization, or a DEX. The separate local Node prototype supports only the limited DOS execution model described above. No mainnet deployment or artifact publication is performed by these steps.
 
 No RPC credentials, wallet keys, or production endpoints should be committed.

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { handleRequest } from "../dist/index.js";
 
-function createEnv(accounts = new Map(), storage = new Map()) {
+function createEnv(accounts = new Map(), storage = new Map(), inboxTransactions = new Map()) {
   const db = {
     prepare(query) {
       return {
@@ -13,6 +13,9 @@ function createEnv(accounts = new Map(), storage = new Map()) {
           return this;
         },
         async first() {
+          if (query.includes("FROM inbox_events")) {
+            return inboxTransactions.get(this.values[0]) ?? null;
+          }
           if (query === "SELECT balance FROM accounts WHERE address = ?") {
             return accounts.get(this.values[0]) ?? null;
           }
@@ -30,7 +33,7 @@ function createEnv(accounts = new Map(), storage = new Map()) {
       };
     },
   };
-  return { DB: db };
+  return { DB: db, BCOS_LOGICAL_CHAIN_ID: "97" };
 }
 
 async function rpc(env, request) {
@@ -96,6 +99,45 @@ test("Worker runs the portable COM subset and rejects unsupported EVM calls", as
     id: 2,
     error: { code: -32601, message: "Method not found" },
   });
+});
+
+test("Worker decodes confirmed envelopes and distinguishes the logical sender from carrier submitter", async () => {
+  const raw = "0xf8648084773594008252089411111111111111111111111111111111111111117b8081e6a0f31aa0defcbf9b0cc7cfc94c3e2004851563d3dee43ba99e76bc6716f1506ffda00e5d7fffb651da695d383767d8656de08765525175ce0a839e948904b749e39c";
+  const logicalHash = "0x19da34960e8508584f73727465b674d95c025fe0214df3e19623e0265431aee2";
+  const event = {
+    transaction_hash: `0x${"a".repeat(64)}`,
+    log_index: 3,
+    block_number: 50,
+    block_hash: `0x${"b".repeat(64)}`,
+    event_data: JSON.stringify({
+      sender: "0x2222222222222222222222222222222222222222",
+      envelope: raw,
+    }),
+  };
+  const env = createEnv(new Map(), new Map(), new Map([[logicalHash, event]]));
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "bcos_getDecodedTransaction",
+    params: { hash: logicalHash },
+  });
+  const body = await response.json();
+
+  assert.equal(body.result.hash, logicalHash);
+  assert.equal(body.result.chainId, "0x61");
+  assert.equal(body.result.from, "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf");
+  assert.equal(body.result.to, "0x1111111111111111111111111111111111111111");
+  assert.equal(body.result.value, "0x7b");
+  assert.equal(body.result.carrier.submitter, "0x2222222222222222222222222222222222222222");
+  assert.equal(body.result.carrier.blockNumber, "0x32");
+
+  const mismatchedChain = await rpc({ ...env, BCOS_LOGICAL_CHAIN_ID: "56" }, {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "bcos_getDecodedTransaction",
+    params: { hash: logicalHash },
+  });
+  assert.equal((await mismatchedChain.json()).error.code, -32000);
 });
 
 test("Worker validates block tags and request size", async () => {

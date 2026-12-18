@@ -141,6 +141,23 @@ export class StateTransaction {
     else storage.set(normalizedKey, normalizedValue);
   }
 
+  beginNestedTransaction(): StateTransaction {
+    this.ensureOpen();
+    return new StateTransaction(
+      this.baseRevision,
+      (address) => {
+        const account = this.getAccount(address);
+        return account === undefined ? undefined : cloneAccount(account);
+      },
+      (_baseRevision, changes) => {
+        this.ensureOpen();
+        for (const [address, account] of changes) {
+          this.changes.set(address, account === null ? null : cloneAccount(account));
+        }
+      },
+    );
+  }
+
   transfer(from: string, to: string, amount: bigint): void {
     assertU256(amount, "Transfer amount");
     const normalizedFrom = normalizeAddress(from);

@@ -69,6 +69,30 @@ test("failed transfers do not partially change the transaction", () => {
   assert.equal(state.getBalance(ACCOUNT_B), 0n);
 });
 
+test("nested state transactions merge only on success and remain rollbackable", () => {
+  const state = new StateManager();
+  const parent = state.beginTransaction();
+  parent.setStorage(ACCOUNT_A, SLOT, VALUE);
+
+  const reverted = parent.beginNestedTransaction();
+  reverted.setStorage(ACCOUNT_A, SLOT, ZERO_STORAGE_WORD);
+  reverted.setBalance(ACCOUNT_B, 4n);
+  reverted.rollback();
+  assert.equal(parent.getStorage(ACCOUNT_A, SLOT), VALUE);
+  assert.equal(parent.getBalance(ACCOUNT_B), 0n);
+
+  const successful = parent.beginNestedTransaction();
+  successful.setStorage(ACCOUNT_A, SLOT, ZERO_STORAGE_WORD);
+  successful.setBalance(ACCOUNT_B, 5n);
+  successful.commit();
+  assert.equal(parent.getStorage(ACCOUNT_A, SLOT), ZERO_STORAGE_WORD);
+  assert.equal(parent.getBalance(ACCOUNT_B), 5n);
+
+  parent.rollback();
+  assert.equal(state.getStorage(ACCOUNT_A, SLOT), ZERO_STORAGE_WORD);
+  assert.equal(state.getBalance(ACCOUNT_B), 0n);
+});
+
 test("recipient balance overflow does not partially apply a transfer", () => {
   const state = new StateManager();
   const setup = state.beginTransaction();
