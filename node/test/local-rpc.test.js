@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
 import { createLocalRpcServer } from "../dist/local-rpc.js";
@@ -498,4 +499,70 @@ test("local RPC rejects invalid parameters and oversized request bodies", async 
     body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "x", data: "x".repeat(600) }),
   });
   assert.equal(oversizedResponse.status, 413);
+});
+
+test("Engine API requires a valid JWT and stores payload/forkchoice state", async (t) => {
+  const secret = "bcos-engine-test-secret";
+  const { server, url } = await startTestServer({ engineJwtSecret: secret });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+
+  const unauthorized = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "engine_exchangeCapabilities",
+      params: [],
+    }),
+  });
+  assert.equal((await unauthorized.json()).error.code, -32001);
+
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + 300,
+  })).toString("base64url");
+  const signingInput = `${header}.${payload}`;
+  const signature = createHmac("sha256", secret).update(signingInput).digest().toString("base64url");
+  const authorization = `Bearer ${signingInput}.${signature}`;
+
+  const exchange = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "engine_exchangeCapabilities",
+      params: [],
+    }),
+  });
+  assert.ok((await exchange.json()).result.methods.includes("engine_newPayloadV3"));
+
+  const blockHash = `0x${"a".repeat(64)}`;
+  const payloadResponse = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "engine_newPayloadV3",
+      params: [{ blockHash, parentHash: `0x${"b".repeat(64)}` }],
+    }),
+  });
+  assert.equal((await payloadResponse.json()).result.status, "VALID");
+
+  const forkchoiceResponse = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "engine_forkchoiceUpdatedV3",
+      params: [{ headBlockHash: blockHash, safeBlockHash: blockHash, finalizedBlockHash: blockHash }],
+    }),
+  });
+  assert.equal((await forkchoiceResponse.json()).result.payloadStatus.status, "VALID");
 });

@@ -7,6 +7,7 @@ const portText = process.env.BCOS_RPC_PORT ?? "8545";
 const port = Number(portText);
 const chainId = parseChainId(process.env.BCOS_CHAIN_ID ?? "31337");
 const allocations = parseAllocations(process.env.BCOS_GENESIS_ALLOCATIONS);
+const engineJwtSecret = process.env.BCOS_ENGINE_JWT_SECRET;
 
 if (
   host !== "127.0.0.1" &&
@@ -19,7 +20,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   throw new Error("BCOS_RPC_PORT must be an integer from 1 to 65535.");
 }
 
-const server = createLocalRpcServer({ chainId, allocations });
+const server = createLocalRpcServer({ chainId, allocations, engineJwtSecret });
 server.on("error", (error: Error) => {
   console.error("Failed to start local RPC server.", error);
   process.exitCode = 1;

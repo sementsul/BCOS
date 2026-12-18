@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 import {
   CpuDivideError,
@@ -57,6 +58,7 @@ export interface LocalRpcOptions {
   blockGasLimit?: bigint;
   feeRecipient?: string;
   allocations?: Readonly<Record<string, bigint>>;
+  engineJwtSecret?: string;
 }
 
 class RpcFailure extends Error {
@@ -109,6 +111,8 @@ export function createLocalRpcServer(options: LocalRpcOptions = {}): Server {
     }
     genesis.commit();
   }
+  const enginePayloads = new Map<string, unknown>();
+  const engineForkchoice = new Map<string, unknown>();
 
   return createServer((request, response) => {
     void handleHttpRequest(request, response, {
@@ -119,6 +123,10 @@ export function createLocalRpcServer(options: LocalRpcOptions = {}): Server {
       state,
       baseSnapshot: options.baseSnapshot,
       localChain,
+      enginePayloads,
+      engineForkchoice,
+      engineJwtSecret: options.engineJwtSecret,
+      engineJwtAuthorization: request.headers.authorization,
     });
   });
 }
@@ -131,6 +139,10 @@ interface ResolvedRpcOptions {
   state: StateManager;
   baseSnapshot?: Uint8Array;
   localChain: LocalChain;
+  enginePayloads: Map<string, unknown>;
+  engineForkchoice: Map<string, unknown>;
+  engineJwtSecret?: string;
+  engineJwtAuthorization?: string;
 }
 
 async function handleHttpRequest(
@@ -280,7 +292,81 @@ function processJsonRpcRequest(
   }
 }
 
+function dispatchEngineMethod(
+  request: JsonRpcRequest,
+  options: ResolvedRpcOptions,
+): unknown {
+  if (request.method === "engine_exchangeCapabilities") {
+    return {
+      methods: [
+        "engine_forkchoiceUpdatedV1",
+        "engine_forkchoiceUpdatedV2",
+        "engine_forkchoiceUpdatedV3",
+        "engine_newPayloadV1",
+        "engine_newPayloadV2",
+        "engine_newPayloadV3",
+        "engine_getPayloadV1",
+        "engine_getPayloadV2",
+        "engine_getPayloadV3",
+      ],
+    };
+  }
+  if (request.method.startsWith("engine_forkchoiceUpdated")) {
+    const params = getEngineParams(request.params, 1, 2);
+    const state = params[0];
+    if (!isRecord(state) || typeof state.headBlockHash !== "string") {
+      throw new RpcFailure(-32602, "Invalid forkchoice state.");
+    }
+    if (!/^0x[0-9a-fA-F]{64}$/.test(state.headBlockHash)) {
+      throw new RpcFailure(-32602, "headBlockHash must be 32 bytes.");
+    }
+    options.engineForkchoice.set(state.headBlockHash.toLowerCase(), state);
+    return {
+      payloadStatus: { status: "VALID", latestValidHash: state.headBlockHash },
+    };
+  }
+  if (request.method.startsWith("engine_newPayload")) {
+    const params = getEngineParams(request.params, 1, 2);
+    const payload = params[0];
+    if (!isRecord(payload) || typeof payload.blockHash !== "string") {
+      throw new RpcFailure(-32602, "Invalid execution payload.");
+    }
+    if (!/^0x[0-9a-fA-F]{64}$/.test(payload.blockHash)) {
+      throw new RpcFailure(-32602, "blockHash must be 32 bytes.");
+    }
+    options.enginePayloads.set(payload.blockHash.toLowerCase(), payload);
+    return {
+      status: "VALID",
+      latestValidHash: payload.blockHash,
+      validationError: null,
+    };
+  }
+  if (request.method.startsWith("engine_getPayload")) {
+    const params = getEngineParams(request.params, 1, 1);
+    const payloadId = params[0];
+    if (typeof payloadId !== "string") {
+      throw new RpcFailure(-32602, "payloadId must be a string.");
+    }
+    const payload = options.enginePayloads.get(payloadId.toLowerCase());
+    if (payload === undefined) {
+      return null;
+    }
+    return payload;
+  }
+  throw new RpcFailure(-32601, "Method not found");
+}
+
 function dispatchMethod(request: JsonRpcRequest, options: ResolvedRpcOptions): unknown {
+  if (request.method.startsWith("engine_")) {
+    if (
+      options.engineJwtSecret !== undefined &&
+      (!options.engineJwtAuthorization ||
+        !verifyBearerJwt(options.engineJwtAuthorization, options.engineJwtSecret))
+    ) {
+      throw new RpcFailure(-32001, "Unauthorized Engine API request.");
+    }
+    return dispatchEngineMethod(request, options);
+  }
   if (request.method === "eth_chainId") return toHexQuantity(options.localChain.chainId);
   if (request.method === "net_version") return options.localChain.chainId.toString(10);
   if (request.method === "eth_blockNumber") return toHexQuantity(options.localChain.blockNumber);
@@ -502,6 +588,17 @@ function simulateContractCall(
   }
 }
 
+function getEngineParams(
+  params: JsonRpcParams | undefined,
+  minimum: number,
+  maximum: number,
+): unknown[] {
+  if (!Array.isArray(params) || params.length < minimum || params.length > maximum) {
+    throw new RpcFailure(-32602, `Expected ${minimum} to ${maximum} Engine API parameters.`);
+  }
+  return params;
+}
+
 function getObjectParams(params: JsonRpcParams | undefined): Record<string, unknown> {
   if (params === undefined) return {};
   if (!isRecord(params)) {
@@ -720,4 +817,50 @@ function assertPositiveInteger(value: number, maximum: number, name: string): vo
   if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
     throw new RangeError(`${name} must be a positive safe integer no greater than ${maximum}.`);
   }
+}
+
+function verifyBearerJwt(authorization: string, secret: string): boolean {
+  const match = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(authorization);
+  if (match === null) return false;
+  const token = match[1]!;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const signingInput = `${parts[0]}.${parts[1]}`;
+  const header = decodeBase64Url(parts[0]!);
+  let headerValue: unknown;
+  try {
+    headerValue = JSON.parse(header.toString("utf8"));
+  } catch {
+    return false;
+  }
+  if (!isRecord(headerValue) || headerValue.alg !== "HS256") return false;
+
+  const expected = createHmac("sha256", secret).update(signingInput).digest();
+  let signature: Buffer;
+  try {
+    signature = decodeBase64Url(parts[2]!);
+  } catch {
+    return false;
+  }
+  if (signature.length !== expected.length || !timingSafeEqual(signature, expected)) return false;
+
+  const payload = decodeBase64Url(parts[1]!);
+  let claims: unknown;
+  try {
+    claims = JSON.parse(payload.toString("utf8"));
+  } catch {
+    return false;
+  }
+  if (!isRecord(claims)) return false;
+  if (claims.exp !== undefined &&
+    (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || claims.exp < Math.floor(Date.now() / 1000))) {
+    return false;
+  }
+  return true;
+}
+
+function decodeBase64Url(value: string): Buffer {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized.padEnd(normalized.length + ((4 - normalized.length % 4) % 4), "=");
+  return Buffer.from(padded, "base64");
 }
