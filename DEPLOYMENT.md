@@ -87,6 +87,7 @@ npm ci
 $env:BCOS_RPC_HOST = "127.0.0.1"
 $env:BCOS_RPC_PORT = "8545"
 $env:BCOS_CHAIN_ID = "31337"
+$env:BCOS_ENGINE_JWT_SECRET = "replace-with-a-random-secret-at-least-32-characters"
 $env:BCOS_GENESIS_ALLOCATIONS = '{"0x<local-account-address>":"1000000000000000000"}'
 npm run rpc
 ```

@@ -10,3 +10,4 @@ services:
       BCOS_RPC_PORT: "8545"
       BCOS_RPC_ALLOW_NON_LOOPBACK: "true"
       BCOS_CHAIN_ID: "31337"
+      BCOS_ENGINE_JWT_SECRET: "local-development-only-secret-change-me-32chars"

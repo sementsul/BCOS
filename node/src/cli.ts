@@ -8,6 +8,9 @@ const port = Number(portText);
 const chainId = parseChainId(process.env.BCOS_CHAIN_ID ?? "31337");
 const allocations = parseAllocations(process.env.BCOS_GENESIS_ALLOCATIONS);
 const engineJwtSecret = process.env.BCOS_ENGINE_JWT_SECRET;
+if (engineJwtSecret === undefined || engineJwtSecret.length < 32) {
+  throw new Error("BCOS_ENGINE_JWT_SECRET must be set to at least 32 characters.");
+}
 
 if (
   host !== "127.0.0.1" &&

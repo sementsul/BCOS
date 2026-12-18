@@ -302,8 +302,8 @@ export async function deriveInboxState(
     ),
   );
 
+  statements.push(...createPersistAccountStatements(db, state));
   await batchStatements(db, statements);
-  await persistAccounts(db, state);
 
   return {
     logicalBlocks: Number(logicalBlockNumber),
@@ -314,15 +314,14 @@ export async function deriveInboxState(
   };
 }
 
-async function persistAccounts(
+function createPersistAccountStatements(
   db: D1Database,
   state: StateManager,
-): Promise<void> {
+): D1PreparedStatement[] {
   const statements: D1PreparedStatement[] = [
     db.prepare("DELETE FROM accounts"),
     db.prepare("DELETE FROM contract_storage"),
   ];
-  await db.batch(statements);
 
   for (const account of state.getAllAccounts()) {
     statements.push(
@@ -343,7 +342,7 @@ async function persistAccounts(
       );
     }
   }
-  await batchStatements(db, statements.slice(2));
+  return statements;
 }
 
 function intrinsicGas(data: Uint8Array, creation: boolean): bigint {

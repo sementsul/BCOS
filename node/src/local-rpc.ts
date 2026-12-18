@@ -320,6 +320,18 @@ function dispatchEngineMethod(
     if (!/^0x[0-9a-fA-F]{64}$/.test(state.headBlockHash)) {
       throw new RpcFailure(-32602, "headBlockHash must be 32 bytes.");
     }
+    if (typeof state.safeBlockHash !== "string" ||
+      typeof state.finalizedBlockHash !== "string" ||
+      !/^0x[0-9a-fA-F]{64}$/.test(state.safeBlockHash) ||
+      !/^0x[0-9a-fA-F]{64}$/.test(state.finalizedBlockHash)) {
+      throw new RpcFailure(-32602, "safeBlockHash and finalizedBlockHash must be 32 bytes.");
+    }
+    if (options.enginePayloads.get(state.headBlockHash.toLowerCase()) === undefined &&
+      options.localChain.getBlockByHash(state.headBlockHash) === null) {
+      return {
+        payloadStatus: { status: "INVALID", latestValidHash: null, validationError: "Unknown head block hash" },
+      };
+    }
     options.engineForkchoice.set(state.headBlockHash.toLowerCase(), state);
     return {
       payloadStatus: { status: "VALID", latestValidHash: state.headBlockHash },
@@ -334,8 +346,23 @@ function dispatchEngineMethod(
     if (!/^0x[0-9a-fA-F]{64}$/.test(payload.blockHash)) {
       throw new RpcFailure(-32602, "blockHash must be 32 bytes.");
     }
+    if (typeof payload.parentHash !== "string" ||
+      !/^0x[0-9a-fA-F]{64}$/.test(payload.parentHash)) {
+      throw new RpcFailure(-32602, "parentHash must be 32 bytes.");
+    }
+    if (!Array.isArray(payload.transactions)) {
+      throw new RpcFailure(-32602, "transactions must be an array.");
+    }
+    if (payload.parentHash !== "0x" + "0".repeat(64)) {
+      const parent = options.localChain.getBlockByHash(payload.parentHash);
+      if (parent === null && options.enginePayloads.get(payload.parentHash.toLowerCase()) === undefined) {
+        return { status: "INVALID", latestValidHash: null, validationError: "Unknown parent hash" };
+      }
+    }
     const payloadId = `0x${payload.blockHash.slice(2, 18).padEnd(16, "0")}`;
-    options.enginePayloads.set(payloadId, { ...payload, payloadId });
+    const payloadWithId = { ...payload, payloadId };
+    options.enginePayloads.set(payloadId, payloadWithId);
+    options.enginePayloads.set(payload.blockHash.toLowerCase(), payloadWithId);
     return {
       status: "VALID",
       latestValidHash: payload.blockHash,

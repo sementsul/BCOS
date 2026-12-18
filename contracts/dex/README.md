@@ -2,6 +2,8 @@
 
 This directory contains 16-bit FASM sources for the prototype `USDT.COM` and generic `POOL.COM` contracts.
 
+The current `USDT.COM` and `POOL.COM` binaries are intentionally unsupported stubs. They set carry and halt; they do not claim to return balances, reserves, or perform swaps. The stateful DEX runtime is the only implemented accounting path.
+
 - `USDT.COM` dispatches ERC-20-style view selectors and exposes `decimals`, `totalSupply`, and `balanceOf`.
 - `POOL.COM` stores `token0` and `token1` under 32-byte storage slots. It has no hard-coded BNB or USDT addresses.
 - `initialize(address,address)` stores the two ABI addresses through `INT 60h AH=04h`.

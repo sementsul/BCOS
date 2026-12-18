@@ -549,7 +549,11 @@ test("Engine API requires a valid JWT and stores payload/forkchoice state", asyn
       jsonrpc: "2.0",
       id: 3,
       method: "engine_newPayloadV3",
-      params: [{ blockHash, parentHash: `0x${"b".repeat(64)}` }],
+      params: [{
+        blockHash,
+        parentHash: `0x${"0".repeat(64)}`,
+        transactions: [],
+      }],
     }),
   });
   assert.equal((await payloadResponse.json()).result.status, "VALID");
