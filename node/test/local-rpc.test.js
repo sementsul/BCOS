@@ -552,6 +552,7 @@ test("Engine API requires a valid JWT and stores payload/forkchoice state", asyn
       params: [{
         blockHash,
         parentHash: `0x${"0".repeat(64)}`,
+        blockNumber: "0x0",
         transactions: [],
       }],
     }),
@@ -582,4 +583,20 @@ test("Engine API requires a valid JWT and stores payload/forkchoice state", asyn
     }),
   });
   assert.equal((await forkchoiceResponse.json()).result.payloadStatus.status, "VALID");
+
+  const unknownSafeResponse = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "engine_forkchoiceUpdatedV3",
+      params: [{
+        headBlockHash: blockHash,
+        safeBlockHash: `0x${"c".repeat(64)}`,
+        finalizedBlockHash: blockHash,
+      }],
+    }),
+  });
+  assert.equal((await unknownSafeResponse.json()).result.payloadStatus.status, "INVALID");
 });

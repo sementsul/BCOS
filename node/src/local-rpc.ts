@@ -326,10 +326,17 @@ function dispatchEngineMethod(
       !/^0x[0-9a-fA-F]{64}$/.test(state.finalizedBlockHash)) {
       throw new RpcFailure(-32602, "safeBlockHash and finalizedBlockHash must be 32 bytes.");
     }
-    if (options.enginePayloads.get(state.headBlockHash.toLowerCase()) === undefined &&
-      options.localChain.getBlockByHash(state.headBlockHash) === null) {
+    const knownHash = (hash: string): boolean =>
+      options.enginePayloads.get(hash.toLowerCase()) !== undefined ||
+      options.localChain.getBlockByHash(hash) !== null;
+    if (!knownHash(state.headBlockHash)) {
       return {
         payloadStatus: { status: "INVALID", latestValidHash: null, validationError: "Unknown head block hash" },
+      };
+    }
+    if (!knownHash(state.safeBlockHash) || !knownHash(state.finalizedBlockHash)) {
+      return {
+        payloadStatus: { status: "INVALID", latestValidHash: null, validationError: "Unknown safe or finalized block hash" },
       };
     }
     options.engineForkchoice.set(state.headBlockHash.toLowerCase(), state);
@@ -353,7 +360,11 @@ function dispatchEngineMethod(
     if (!Array.isArray(payload.transactions)) {
       throw new RpcFailure(-32602, "transactions must be an array.");
     }
-    if (payload.parentHash !== "0x" + "0".repeat(64)) {
+    if (payload.parentHash === "0x" + "0".repeat(64)) {
+      if (payload.blockNumber !== "0x0") {
+        return { status: "INVALID", latestValidHash: null, validationError: "Zero parent is only valid for genesis payload" };
+      }
+    } else {
       const parent = options.localChain.getBlockByHash(payload.parentHash);
       if (parent === null && options.enginePayloads.get(payload.parentHash.toLowerCase()) === undefined) {
         return { status: "INVALID", latestValidHash: null, validationError: "Unknown parent hash" };
