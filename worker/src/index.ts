@@ -9,6 +9,7 @@ import {
   ZERO_STORAGE_WORD,
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
+import { deriveInboxState } from "./state-executor.js";
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_GAS_LIMIT = 100_000n;
@@ -62,7 +63,10 @@ export default {
   ): void {
     context.waitUntil(
       syncInboxEvents(env)
-        .then((result) => console.log("BSC inbox index completed.", result))
+        .then(async (result) => {
+          const stateResult = await deriveInboxState(env.DB, env.BCOS_LOGICAL_CHAIN_ID);
+          console.log("BSC inbox index and derived state completed.", { ...result, stateResult });
+        })
         .catch((error: unknown) => {
           console.error("BSC inbox index failed.", error);
           throw error;
@@ -197,6 +201,66 @@ async function processRequest(value: unknown, env: Env): Promise<JsonRpcResponse
 async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   if (request.method === "web3_clientVersion") {
     return "bcos-worker-rpc/0.1.0-emulator-subset";
+  }
+  if (request.method === "eth_blockNumber") {
+    const meta = await env.DB.prepare(
+      "SELECT logical_block_number FROM derived_state_meta WHERE id = 1",
+    ).first<{ logical_block_number: number }>();
+    return toHexQuantity(BigInt(meta?.logical_block_number ?? 0));
+  }
+  if (request.method === "eth_getTransactionReceipt") {
+    const [hash] = getExactPositionalParams(request.params, 1);
+    const parsedHash = parseInboxHash(hash);
+    const row = await env.DB.prepare(
+      "SELECT receipt_json FROM derived_receipts WHERE transaction_hash = ?",
+    ).bind(parsedHash).first<{ receipt_json: string }>();
+    return row === null ? null : parseStoredEventData(row.receipt_json);
+  }
+  if (request.method === "eth_getTransactionByHash") {
+    const [hash] = getExactPositionalParams(request.params, 1);
+    const parsedHash = parseInboxHash(hash);
+    const row = await env.DB.prepare(
+      "SELECT receipt_json FROM derived_receipts WHERE transaction_hash = ?",
+    ).bind(parsedHash).first<{ receipt_json: string }>();
+    if (row === null) return null;
+    const receipt = parseStoredEventData(row.receipt_json);
+    if (!isRecord(receipt)) throw new Error("Stored derived receipt is malformed.");
+    const tx = await env.DB.prepare(
+      "SELECT sender, recipient, nonce, gas_limit, gas_used, effective_gas_price, value, input, status FROM derived_transactions WHERE hash = ?",
+    ).bind(parsedHash).first<Record<string, string | number | null>>();
+    if (tx === null) return null;
+    return {
+      hash: parsedHash,
+      blockHash: receipt.blockHash,
+      blockNumber: receipt.blockNumber,
+      transactionIndex: "0x0",
+      from: tx.sender,
+      to: tx.recipient,
+      nonce: toHexQuantity(BigInt(tx.nonce as string)),
+      gas: tx.gas_limit,
+      gasPrice: tx.effective_gas_price,
+      value: tx.value,
+      input: tx.input,
+    };
+  }
+  if (request.method === "eth_getBlockByNumber") {
+    const [selector, fullTransactions] = getExactPositionalParams(request.params, 2);
+    if (typeof fullTransactions !== "boolean") {
+      throw new RpcFailure(-32602, "The fullTransactions parameter must be a boolean.");
+    }
+    if (selector !== "latest" && !/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/.test(String(selector))) {
+      throw new RpcFailure(-32602, "Unsupported block selector.");
+    }
+    const meta = await env.DB.prepare(
+      "SELECT logical_block_number FROM derived_state_meta WHERE id = 1",
+    ).first<{ logical_block_number: number }>();
+    const latest = meta?.logical_block_number ?? 0;
+    const blockNumber = selector === "latest" ? latest : Number(BigInt(String(selector)));
+    if (!Number.isSafeInteger(blockNumber) || blockNumber < 0 || blockNumber > latest) return null;
+    const row = await env.DB.prepare(
+      "SELECT block_json FROM derived_blocks WHERE block_number = ?",
+    ).bind(blockNumber).first<{ block_json: string }>();
+    return row === null ? null : parseStoredEventData(row.block_json);
   }
   if (request.method === "bcos_simulateCom") {
     return simulateCom(request.params);
@@ -520,6 +584,23 @@ function getPositionalParams(params: JsonRpcParams | undefined, length: number):
     throw new RpcFailure(-32602, "Only the latest indexed state is available.");
   }
   return params;
+}
+
+function getExactPositionalParams(
+  params: JsonRpcParams | undefined,
+  length: number,
+): unknown[] {
+  if (!Array.isArray(params) || params.length !== length) {
+    throw new RpcFailure(-32602, `Expected exactly ${length} positional parameters.`);
+  }
+  return params;
+}
+
+function parseInboxHash(value: unknown): string {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
+    throw new RpcFailure(-32602, "Hash must be exactly 32 bytes of 0x-prefixed hexadecimal.");
+  }
+  return value.toLowerCase();
 }
 
 function parseAddress(value: unknown): string {

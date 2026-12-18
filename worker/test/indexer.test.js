@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { keccak256Hex } from "bcos-rpc-node";
 import { handleRequest } from "../dist/index.js";
 import { decodeInboxEvent, syncInboxEvents } from "../dist/indexer.js";
+import { deriveInboxState } from "../dist/state-executor.js";
 
 const CONTRACT = "0x2222222222222222222222222222222222222222";
 const ARTIFACT_ID = `0x${"a".repeat(64)}`;
@@ -59,6 +60,12 @@ class FakeD1 {
   config = null;
   checkpoints = new Map();
   events = new Map();
+  accounts = new Map();
+  storage = new Map();
+  derivedMeta = null;
+  derivedTransactions = new Map();
+  derivedReceipts = new Map();
+  derivedBlocks = new Map();
 
   prepare(query) {
     const statement = {
@@ -97,10 +104,31 @@ class FakeD1 {
     if (statement.query.includes("FROM indexer_checkpoints")) {
       return this.sortedCheckpoints()[0] ?? null;
     }
+    if (statement.query.includes("FROM derived_state_meta")) {
+      return this.derivedMeta;
+    }
+    if (statement.query.includes("FROM derived_receipts")) {
+      return this.derivedReceipts.get(statement.values[0]) ?? null;
+    }
+    if (statement.query.includes("FROM derived_transactions")) {
+      return this.derivedTransactions.get(statement.values[0]) ?? null;
+    }
+    if (statement.query.includes("FROM derived_blocks")) {
+      return this.derivedBlocks.get(statement.values[0]) ?? null;
+    }
+    if (statement.query.includes("FROM accounts WHERE address")) {
+      return this.accounts.get(statement.values[0]) ?? null;
+    }
     throw new Error(`Unexpected first query: ${statement.query}`);
   }
 
   async all(statement) {
+    if (statement.query.includes("FROM accounts")) {
+      return { results: [...this.accounts.values()] };
+    }
+    if (statement.query.includes("FROM contract_storage")) {
+      return { results: [...this.storage.values()] };
+    }
     if (statement.query.includes("FROM indexer_checkpoints")) {
       const before = statement.values[0];
       const limit = statement.values[1];
@@ -112,6 +140,17 @@ class FakeD1 {
     }
     if (statement.query.includes("FROM inbox_events")) {
       let events = [...this.events.values()];
+      if (statement.query.includes("WHERE event_type = 'transaction'")) {
+        return {
+          results: events
+            .filter((event) => event.event_type === "transaction")
+            .sort((left, right) =>
+              left.block_number - right.block_number ||
+              left.log_index - right.log_index ||
+              left.transaction_hash.localeCompare(right.transaction_hash),
+            ),
+        };
+      }
       let limit;
       if (statement.query.includes("transaction_hash > ?")) {
         const [blockNumber, , logIndex, , transactionHash] = statement.values;
@@ -142,6 +181,65 @@ class FakeD1 {
 
   async run(statement) {
     const { query, values } = statement;
+    if (query.startsWith("DELETE FROM accounts")) {
+      this.accounts.clear();
+      return {};
+    }
+    if (query.startsWith("DELETE FROM contract_storage")) {
+      this.storage.clear();
+      return {};
+    }
+    if (query.startsWith("INSERT INTO accounts")) {
+      const [address, balance, nonce, code] = values;
+      this.accounts.set(address, { address, balance, nonce, code });
+      return {};
+    }
+    if (query.startsWith("INSERT INTO contract_storage")) {
+      const [address, slot, value] = values;
+      this.storage.set(`${address}:${slot}`, { address, slot, value });
+      return {};
+    }
+    if (query.startsWith("DELETE FROM derived_transactions")) {
+      this.derivedTransactions.clear();
+      return {};
+    }
+    if (query.startsWith("DELETE FROM derived_receipts")) {
+      this.derivedReceipts.clear();
+      return {};
+    }
+    if (query.startsWith("DELETE FROM derived_blocks")) {
+      this.derivedBlocks.clear();
+      return {};
+    }
+    if (query.startsWith("INSERT INTO derived_transactions")) {
+      const [hash, blockNumber, transactionIndex, sender, recipient, nonce, gasLimit, gasUsed, effective, value, input, status, receipt] = values;
+      this.derivedTransactions.set(hash, {
+        hash, block_number: blockNumber, transaction_index: transactionIndex,
+        sender, recipient, nonce, gas_limit: gasLimit, gas_used: gasUsed,
+        effective_gas_price: effective, value, input, status, receipt_json: receipt,
+      });
+      return {};
+    }
+    if (query.startsWith("INSERT INTO derived_receipts")) {
+      const [hash, blockNumber, blockHash, status, receipt] = values;
+      this.derivedReceipts.set(hash, { receipt_json: receipt, transaction_hash: hash, block_number: blockNumber, block_hash: blockHash, status });
+      return {};
+    }
+    if (query.startsWith("INSERT INTO derived_blocks")) {
+      const [blockNumber, blockHash, parentHash, block] = values;
+      this.derivedBlocks.set(blockNumber, { block_json: block, block_number: blockNumber, block_hash: blockHash, parent_hash: parentHash });
+      return {};
+    }
+    if (query.includes("INSERT INTO derived_state_meta")) {
+      const [id, stateSchema, vmVersion, logicalBlockNumber, checkpointBlock, checkpointHash] = values;
+      this.derivedMeta = {
+        id, state_schema: stateSchema, vm_version: vmVersion,
+        logical_block_number: logicalBlockNumber,
+        checkpoint_block_number: checkpointBlock,
+        checkpoint_block_hash: checkpointHash,
+      };
+      return {};
+    }
     if (query.startsWith("INSERT INTO indexer_config")) {
       this.config ??= {
         id: 1,
@@ -383,4 +481,45 @@ test("rejects logs whose block hash is not canonical", async () => {
   await assert.rejects(() => syncInboxEvents(createEnv(db), fetcher), /non-canonical block 12/);
   assert.equal(db.events.size, 0);
   assert.equal(db.checkpoints.size, 0);
+});
+
+test("derives native BNB state and receipt data from an indexed signed envelope", async () => {
+  const db = new FakeD1();
+  db.checkpoints.set(50, { block_number: 50, block_hash: blockHash(50) });
+  db.accounts.set("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf", {
+    address: "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+    balance: "1000000000000000000",
+    nonce: "0",
+    code: "0x",
+  });
+  const envelope = "0xf8648084773594008252089411111111111111111111111111111111111111117b8081e6a0f31aa0defcbf9b0cc7cfc94c3e2004851563d3dee43ba99e76bc6716f1506ffda00e5d7fffb651da695d383767d8656de08765525175ce0a839e948904b749e39c";
+  const hash = "0x19da34960e8508584f73727465b674d95c025fe0214df3e19623e0265431aee2";
+  db.events.set(`${hash}:0`, {
+    transaction_hash: hash,
+    log_index: 0,
+    block_number: 50,
+    block_hash: blockHash(50),
+    event_type: "transaction",
+    event_key: hash,
+    event_data: JSON.stringify({
+      sender: "0x2222222222222222222222222222222222222222",
+      envelope,
+    }),
+  });
+
+  const result = await deriveInboxState(db, "97");
+  assert.deepEqual(
+    {
+      logicalBlocks: result.logicalBlocks,
+      transactions: result.transactions,
+      receipts: result.receipts,
+      checkpointBlock: result.checkpointBlock,
+    },
+    { logicalBlocks: 1, transactions: 1, receipts: 1, checkpointBlock: 50 },
+  );
+  assert.equal(db.derivedTransactions.size, 1);
+  assert.equal(db.derivedReceipts.size, 1);
+  assert.equal(db.derivedBlocks.size, 2);
+  assert.equal(db.accounts.get("0x1111111111111111111111111111111111111111").balance, "123");
+  assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "1");
 });

@@ -15,7 +15,7 @@ const MAX_REORG_CHECKPOINTS = 128;
 const MAX_LOGS_PER_BATCH = 500;
 
 export interface D1PreparedStatement {
-  bind(...values: Array<string | number>): D1PreparedStatement;
+  bind(...values: Array<string | number | null>): D1PreparedStatement;
   first<Row>(): Promise<Row | null>;
   all<Row>(): Promise<{ results: Row[] }>;
   run(): Promise<unknown>;
