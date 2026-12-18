@@ -1,16 +1,39 @@
 {
-  "name": "bcos-execution-client",
+  "name": "bcos-rpc-node",
   "version": "0.1.0",
-  "private": true,
   "description": "Experimental DOS-backed execution client prototype",
   "type": "module",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "main": "./dist/core.js",
+  "types": "./dist/core.d.ts",
+  "bin": {
+    "bcos-rpc-node": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
+    },
+    "./node": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "engines": {
-    "node": "^18.0.0 || ^20.0.0"
+    "node": "^18.0.0 || ^20.0.0 || >=22.19.0"
+  },
+  "dependencies": {
+    "@noble/hashes": "^1.8.0"
   },
   "scripts": {
     "build": "tsc --project tsconfig.json",
     "typecheck": "tsc --project tsconfig.json --noEmit",
-    "test": "npm run build && node --test"
+    "test": "npm run build && node --test",
+    "start": "node dist/cli.js",
+    "rpc": "npm run build && node dist/cli.js"
   },
   "devDependencies": {
     "@types/node": "^20.17.10",

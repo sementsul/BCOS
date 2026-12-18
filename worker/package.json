@@ -1,0 +1,27 @@
+{
+  "name": "bcos-worker-rpc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsc --project tsconfig.json",
+    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "test": "npm run build && node --test",
+    "dev": "wrangler dev --ip 127.0.0.1",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "bcos-rpc-node": "file:../node"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "wrangler": "^4.24.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261216.1": true
+  }
+}

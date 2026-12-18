@@ -1,6 +1,6 @@
 # BCOS Execution Client
 
-This directory is the isolated TypeScript workspace for the prototype described in the project specification. Node.js 18/20 is the local development and test runtime; the intended RPC deployment target is Cloudflare Workers. It does not modify or replace the historical MS-DOS source tree.
+This directory is the isolated TypeScript workspace for the prototype described in the project specification. The execution client retains Node.js 18/20 compatibility and recommends Node.js 22.19 or newer to match the current Wrangler requirement. It does not modify or replace the historical MS-DOS source tree.
 
 ## Repository findings
 
@@ -10,7 +10,7 @@ This directory is the isolated TypeScript workspace for the prototype described 
 
 ## Initial technical decisions
 
-- Target Node.js 18 or 20 and TypeScript; use ES modules with Node's `NodeNext` resolution and an ES2022 language target.
+- Target Node.js 18/20 compatibility and TypeScript; use ES modules with Node's `NodeNext` resolution and an ES2022 language target.
 - Enable strict type checking, including `noUncheckedIndexedAccess`; keep runtime dependencies out until a later stage proves they are needed.
 - Compile TypeScript from `src/` into `dist/`. Keep generated output and installed dependencies out of source control.
 - Keep shared emulator and protocol code portable to the Workers runtime: avoid Node-only APIs in the execution core; use Node APIs only in development adapters and tests.
@@ -22,7 +22,7 @@ This directory is the isolated TypeScript workspace for the prototype described 
 - **BNB Smart Chain is the durable data/anchor layer.** Publish versioned DOS boot artifacts and `.COM` contract artifacts through an on-chain registry/inbox, with content hashes and chunked data. The Worker indexes confirmed BSC transactions/events and replays the logical execution history.
 - **Cloudflare Workers hosts the HTTP JSON-RPC and the portable 8086 execution core.** Treat Workers as request-scoped compute, not a persistent machine: load a verified base snapshot, enforce instruction/gas and platform CPU limits, and persist derived results through the state layer.
 - **D1 is the proposed durable, rebuildable index/state store; KV is an optional cache only.** KV consistency is not suitable for authoritative nonce/balance updates. A cache miss or corrupt index must be recoverable by replaying confirmed BSC data; D1 checkpoints must be tied to a BSC block/hash.
-- **Bots can run the same execution core locally.** Plan a Node SDK with an in-process API for direct local `eth_call`, plus a CLI/Docker wrapper exposing private HTTP JSON-RPC on `127.0.0.1:8545`. Keep local and Worker storage/network adapters separate; local calls avoid hosted RPC quotas but remain bounded by the bot server's CPU, gas budget, and state freshness.
+- **Bots can run the same execution core locally.** A prototype Node SDK, loopback RPC CLI, and Dockerfile are available; today they run only the diagnostic CPU subset and do not provide `eth_call` or BSC synchronization. Keep local and Worker storage/network adapters separate as the state/indexing pipeline is implemented.
 - **Fast state sync uses verifiable snapshots.** Publish compressed snapshots through IPFS or BNB Greenfield and anchor their digest, schema/VM version, and BSC checkpoint block/hash on-chain. A new node verifies the bytes, then replays the confirmed BSC tail and handles reorgs; a snapshot without provenance is not trusted.
 - **Use calldata/events as the baseline publication route.** Do not rely on blobs as the sole permanent source: first verify BSC support and retention, and keep content hashes plus a durable on-chain copy/commitment. Split large artifacts into bounded chunks and verify the assembled digest; do not assume the complete source tree can fit in one deployment.
 - **BSC data availability is not itself DOS execution consensus.** Workers and D1 compute/serve DOS state off-chain. Before implementing transaction RPCs, define the inbox transaction envelope and how logical DOS blocks, transaction hashes, receipts, nonces, and gas map to BSC carrier transactions. The requested EVM JSON-RPC compatibility must be validated against this mapping, not assumed from method names alone.
@@ -32,7 +32,7 @@ This directory is the isolated TypeScript workspace for the prototype described 
 
 ### Current progress
 
-The initial Stage 2 foundation is in place: a 1 MiB real-mode memory buffer with isolated snapshot/fork operations, 20-bit segment:offset conversion, bigint gas accounting, and a small instruction interpreter for `NOP`, `MOV r16, imm16`, `INT imm8`, and `HLT`. The current tests cover memory boundaries, snapshot isolation, little-endian words, gas exhaustion, deterministic execution, and explicit failures for unsupported instructions/interrupts. The full 8086/80286 instruction set, DOS boot, INT 60h services, RPC, BSC synchronization, and state persistence are not implemented yet.
+The Stage 2/3 foundation is in place: a 1 MiB real-mode memory buffer with isolated snapshot/fork operations, a DOS `.COM`/PSP loader, bigint gas accounting, a small interpreter for `NOP`, `MOV r16, imm16`, `INT imm8`, and `HLT`, checked U256 and Ethereum Keccak helpers, and an in-memory transactional account/nonce/code/storage manager. The loopback Node diagnostic RPC and Cloudflare Worker adapter expose `bcos_simulateCom` and the read-only methods `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`, and `eth_getStorageAt`; the Worker reads D1, which currently has no BSC indexer or state writer. Tests cover memory boundaries, snapshot isolation, account rollback/conflicts, gas exhaustion, execution determinism, RPC request limits, and explicit failures for unsupported instructions/interrupts. The full 8086/80286 instruction set, DOS boot, INT 60h services, transaction methods, durable state pipeline, and BSC synchronization are not implemented yet.
 
 ### Stage 2 — 8086/80286 emulator and INT 60h
 
@@ -42,7 +42,7 @@ Implement a deterministic 1 MiB real-mode memory model, CPU/register state, cold
 
 ### Stage 3 — state manager and EVM JSON-RPC
 
-Define typed account, BNB balance, nonce, bytecode, and 32-byte storage models. Implement a BSC indexer/inbox adapter and D1-backed derived state with block-hash checkpoints; use KV only as a disposable read cache. Resolve and document the logical-to-carrier transaction mapping before exposing `eth_sendRawTransaction`. Add a Node SDK with in-process calls, a loopback-only RPC CLI/Docker image, and verified snapshot restore/replay for bot deployments, alongside the hosted Worker RPC.
+Define typed account, BNB balance, nonce, bytecode, and 32-byte storage models. Implement a BSC indexer/inbox adapter and D1-backed derived state with block-hash checkpoints; use KV only as a disposable read cache. Resolve and document the logical-to-carrier transaction mapping before exposing `eth_sendRawTransaction`. Extend the diagnostic Node SDK/loopback RPC and Worker adapter into an indexed, verifiable chain client with snapshot restore/replay for bot deployments.
 
 **Exit criteria:** state can be rebuilt from confirmed BSC data; checkpoints are reorg-aware; nonce/fee updates are atomic; deploy/call/read flows and receipts/logs have tests for rejection, rollback, and carrier mapping.
 
@@ -62,4 +62,19 @@ Implement deterministic DOS behavior and INT 60h integration in a separately del
 
 - `npm run build` — compile `src/` to `dist/`.
 - `npm run typecheck` — run strict TypeScript checks without emitting files.
-- `npm test` — run Node's built-in test runner. Runtime behavior tests will be added with the stages that introduce behavior.
+- `npm test` — build and run the current Node test suite; add focused tests with each behavior increment.
+- `npm run rpc` — build and start the diagnostic JSON-RPC server on `127.0.0.1:8545`; it does not implement EVM methods.
+
+The Cloudflare Worker package is in `../worker`. See [`../DEPLOYMENT.md`](../DEPLOYMENT.md) for local Worker testing and the guarded testnet deployment steps.
+
+The in-process SDK is exported as `createDosNode()`:
+
+```ts
+import { createDosNode } from "bcos-rpc-node";
+
+const node = createDosNode();
+const result = node.simulateCom(Uint8Array.from([0xb8, 0x34, 0x12, 0xf4]));
+console.log(result.registers.ax, result.gasUsed);
+```
+
+The `bcos-rpc-node` package is prepared for packing, but has not been published to npm. Its current CPU subset is for diagnostics, not bot trading or EVM simulation.
