@@ -32,6 +32,43 @@ Record both in `docs/launch-parameters.md` before step 2.
 
 ## 2. Deploy the contracts to BSC testnet
 
+### 2a. Generate the key set
+
+```bash
+node chain/scripts/generate-keys.cjs --out "C:\path\outside\the\repository\testnet-keys"
+```
+
+This creates one deployer key and the validator committee (three keys by
+default, threshold two). The file is written outside the repository on
+purpose: a secret key must never reach version control.
+
+### 2b. Fund the deployer
+
+The deployer address is printed by the previous step. Get testnet BNB for it
+from the official faucet (`https://www.bnbchain.org/en/testnet-faucet`) and
+wait for the balance to show up.
+
+### 2c. Run the whole publication in one command
+
+```powershell
+cd chain
+$env:DOS_TESTNET_KEYS = "C:\path\outside\the\repository\testnet-keys\testnet-keys.json"
+$env:DOS_TESTNET_ARTIFACT = "C:\path\to\msdos4-144.img"
+$env:DOS_TESTNET_MANIFEST = "..\build-work\manifest.json"
+$env:DOS_TESTNET_NETWORK = "bscTestnet"
+npx hardhat run scripts/publish-testnet.cjs --network bscTestnet
+```
+
+The command deploys `DosInbox`, `NetworkManifest` and `BcosBridge` (with a
+mock token), publishes the base image in 123 chunks, publishes the manifest
+with the licence notice and reads the result back from the chain. It stops
+before the first transaction when the deployer has no balance.
+
+Hardhat 2 does not forward extra arguments to a script, so the parameters
+arrive through the environment variables above.
+
+### 2d. Deploy step by step
+
 ```bash
 cd chain
 npm ci

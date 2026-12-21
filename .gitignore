@@ -10,3 +10,8 @@ cache/
 vendor/
 build-work/
 *.img
+# Secret key material must never reach version control.
+testnet-keys/
+*.key
+keys.json
+*.pem
