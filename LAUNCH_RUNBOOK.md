@@ -354,7 +354,48 @@ The worker answers `eth_chainId` with 8086, serves the derived blocks,
 receipts, balances and storage of the logical chain, and forwards the calls
 that describe the settlement chain.
 
-## 8. Only now: funding
+## 8. Hand the roles to a multisig, before any value moves
+
+Two roles decide what the network runs, and neither of them may stay with a
+single key once real value is bridged:
+
+| Role | Contract | What it allows |
+|---|---|---|
+| publisher | `NetworkManifest` | publish a new manifest version, which names the base image and the contracts of the network |
+| owner | `BcosBridge` | rotate the validator committee and hand the bridge over |
+
+Create a multisig first. A Safe on BSC is the usual choice: open the Safe app,
+create a new safe, and add the owners. Two of three signers is the usual
+setting, and the third is the recovery signer that never signs anything
+routine.
+
+Then offer the roles to the multisig:
+
+```bash
+node chain/scripts/transfer-ownership.cjs --network bscMainnet \
+  --manifest <NetworkManifest address> \
+  --bridge <BcosBridge address> \
+  --new-owner <multisig address>
+```
+
+Both handovers take two steps. The current holder offers the role, and the
+multisig accepts it:
+
+- `NetworkManifest.acceptPublisher()`
+- `BcosBridge.acceptOwnership()`
+
+Until the multisig accepts, the old holder keeps the role, so a mistyped
+address cannot lock the network out of its own manifest.
+
+Read the result back:
+
+```bash
+node chain/scripts/verify-manifest.cjs --network bscMainnet ...
+```
+
+The published manifest names the publisher, and the bridge names the owner.
+
+## 9. Only now: funding
 
 Before any real value is bridged:
 - Fund the **destination** side liquidity first. A bridge with deposits but

@@ -47,6 +47,8 @@ contract NetworkManifest {
     error VersionAlreadyPublished();
     error NotPublisher();
     error InvalidPublisher();
+    error NotPendingPublisher();
+    error SamePublisher();
 
     event ManifestPublished(
         uint64 indexed version,
@@ -59,6 +61,15 @@ contract NetworkManifest {
     event ManifestLicenseNotice(uint64 indexed version, string licenseNotice);
     event ManifestSuperseded(uint64 indexed version, uint64 indexed supersededBy);
     event PublisherChanged(address indexed previous, address indexed current);
+    event PublisherChangeStarted(address indexed previous, address indexed candidate);
+
+    /// @notice The account that has been offered the publisher role.
+    address public pendingPublisher;
+
+    modifier onlyPublisher() {
+        if (msg.sender != publisher) revert NotPublisher();
+        _;
+    }
 
     uint64 public latestVersion;
     bool public hasManifest;
@@ -98,12 +109,27 @@ contract NetworkManifest {
     }
 
     /**
-     * @notice Changes the account allowed to publish manifests.
+     * @notice Offers the publisher role to another account.
+     * @dev The handover takes two steps, so that a mistyped address cannot
+     *      lock the network out of its own manifest. In production the new
+     *      publisher is a multisig.
      */
-    function setPublisher(address publisher_) external {
+    function setPublisher(address publisher_) external onlyPublisher {
         if (publisher_ == address(0)) revert InvalidPublisher();
-        emit PublisherChanged(publisher, publisher_);
-        publisher = publisher_;
+        if (publisher_ == publisher) revert SamePublisher();
+        pendingPublisher = publisher_;
+        emit PublisherChangeStarted(publisher, publisher_);
+    }
+
+    /**
+     * @notice Accepts the publisher role that was offered.
+     */
+    function acceptPublisher() external {
+        if (msg.sender != pendingPublisher) revert NotPendingPublisher();
+        address previous = publisher;
+        publisher = pendingPublisher;
+        pendingPublisher = address(0);
+        emit PublisherChanged(previous, publisher);
     }
 
     /**

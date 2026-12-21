@@ -111,13 +111,20 @@ describe("NetworkManifest", function () {
     await expect(manifest.getArtifacts(9)).to.be.revertedWithCustomError(manifest, "UnknownVersion");
   });
 
-  it("allows the publisher to be rotated", async function () {
+  it("allows the publisher to be rotated in two steps", async function () {
     const { manifest, publisher } = await deployManifest();
     const [, other] = await ethers.getSigners();
     await expect(manifest.setPublisher(other.address))
+      .to.emit(manifest, "PublisherChangeStarted")
+      .withArgs(publisher.address, other.address);
+    assert.equal(await manifest.publisher(), publisher.address);
+    assert.equal(await manifest.pendingPublisher(), other.address);
+
+    await expect(manifest.connect(other).acceptPublisher())
       .to.emit(manifest, "PublisherChanged")
       .withArgs(publisher.address, other.address);
     assert.equal(await manifest.publisher(), other.address);
+    assert.equal(await manifest.pendingPublisher(), ethers.ZeroAddress);
     await expect(
       manifest.connect(other).publishManifest(1, SCHEMA, 7, DOS_IMAGE, LICENSE, [artifact(ARTIFACT_A, HASH_A)]),
     ).to.emit(manifest, "ManifestPublished");
