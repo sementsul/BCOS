@@ -9,7 +9,14 @@ if (-not (Test-Path -LiteralPath $fasm)) {
 Push-Location $PSScriptRoot
 try {
     & $fasm DEPOSIT.asm DEPOSIT.COM
-    if ($LASTEXITCODE -ne 0) { throw "FASM failed with exit code $LASTEXITCODE." }
+    # The assembler writes no output when it fails, so its exit code is the
+    # only way to tell a build failure from a failure of the program itself.
+    if ($LASTEXITCODE -ne 0) {
+        throw "FASM failed with exit code $LASTEXITCODE. No output was written."
+    }
+    if (-not (Test-Path -LiteralPath "DEPOSIT.COM")) {
+        throw "FASM reported success but wrote no DEPOSIT.COM."
+    }
     Write-Host "DEPOSIT.COM built."
 } finally {
     Pop-Location
