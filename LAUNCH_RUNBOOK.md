@@ -53,22 +53,27 @@ that says which image and which `.COM` contracts belong together.
 
 ### 3a. Publish the image
 
-`Dos4.01.img` is 1,474,560 bytes. With the contract's 12,000-byte chunk limit
+`msdos4-144.img` is 1,474,560 bytes. With the contract's 12,000-byte chunk limit
 that is **123 chunks**, well under the 4,096 chunk cap, so it fits in one
 artifact.
 
 ```bash
 $env:DOS_INBOX_ADDRESS = "<DosInbox address>"
-$env:DOS_ARTIFACT_PATH = "C:\path\to\Dos4.01.img"
-$env:DOS_ARTIFACT_NAME = "dos4.01"
-$env:DOS_ARTIFACT_VERSION = "1.0.0"
+$env:DOS_ARTIFACT_PATH = "C:\path\to\msdos4-144.img"
+$env:DOS_ARTIFACT_NAME = "msdos4"
+$env:DOS_ARTIFACT_VERSION = "4.0.0"
 npx hardhat run scripts/publish-artifact.cjs --network bscTestnet
 ```
 
-The script prints the artifact ID (`keccak256(utf8("dos4.01@1.0.0"))`), the
+The script prints the artifact ID (`keccak256(utf8("msdos4@4.0.0"))`), the
 whole-file content digest (`keccak256(file)`) and confirms each chunk
 separately. **123 transactions** are needed, so fund the deployer with enough
 testnet BNB for the gas.
+
+Do not truncate the console output of that script: a broken pipe makes it
+terminate after a handful of chunks, and the manifest step then refuses to
+publish because the chain holds fewer chunks than the manifest declares.
+Redirect to a file instead.
 
 ### 3b. Publish the manifest
 
@@ -79,9 +84,9 @@ know which network to run:
 {
   "artifacts": [
     {
-      "name": "dos4.01",
-      "version": "1.0.0",
-      "path": "Dos4.01.img",
+      "name": "msdos4",
+      "version": "4.0.0",
+      "path": "msdos4-144.img",
       "chunkCount": 123,
       "artifactHash": "0x<keccak256 of the whole file>"
     }
@@ -102,7 +107,26 @@ npx hardhat run scripts/publish-manifest.cjs --network bscTestnet
 
 The manifest script refuses to publish unless the artifact actually has its
 declared number of chunks **on chain** — a manifest cannot commit to an image
-that was never uploaded.
+that was never uploaded. The `MAX_MANIFEST_BYTES` limit is 4 MiB, which covers
+the 1.44 MB base image; the field is a size in bytes, so raising the limit
+does not change the gas cost of the transaction.
+
+### 3b-bis. Verify what was published
+
+```bash
+$env:DOS_MANIFEST_ADDRESS = "<NetworkManifest address>"
+$env:DOS_INBOX_ADDRESS = "<DosInbox address>"
+$env:DOS_IMAGE_COMMITMENT = "0x<keccak256 of the image>"
+$env:DOS_ARTIFACT_HASH = "0x<keccak256 of the image>"
+$env:DOS_ARTIFACT_CHUNK_COUNT = "123"
+$env:DOS_LICENSE_NOTICE_LENGTH = "1080"
+npx hardhat run scripts/verify-manifest.cjs --network bscTestnet
+```
+
+The script reads the manifest back from the chain events, checks the image
+commitment, the artifact hash, the chunk count and the chunk index range, and
+confirms that the MIT notice is stored on chain. It prints a JSON report and
+exits non-zero when anything disagrees.
 
 ### 3c. License notice — required, and now enforced by the tooling
 

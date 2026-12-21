@@ -38,7 +38,7 @@ contract NetworkManifest {
     }
 
     uint256 public constant MAX_ARTIFACTS = 4096;
-    uint256 public constant MAX_MANIFEST_BYTES = 64 * 1024;
+    uint256 public constant MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 
     error EmptyValue();
     error TooManyArtifacts();
