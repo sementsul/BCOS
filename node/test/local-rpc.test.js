@@ -61,6 +61,25 @@ test("local JSON-RPC executes a COM subset and returns metered results", async (
   });
 });
 
+test("local RPC returns the deterministic state root", async (t) => {
+  const state = new StateManager();
+  const transaction = state.beginTransaction();
+  transaction.setBalance("0x1111111111111111111111111111111111111111", 1n);
+  transaction.commit();
+  const expected = state.getStateRoot();
+  const { server, url } = await startTestServer({ state });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "bcos_getStateRoot" }),
+  });
+  assert.deepEqual(await response.json(), { jsonrpc: "2.0", id: 1, result: expected });
+});
+
 test("local RPC reports JSON-RPC errors and omits notification responses", async (t) => {
   const { server, url } = await startTestServer();
   t.after(() => new Promise((resolve, reject) => {
@@ -110,6 +129,11 @@ test("local RPC serves read-only account methods from an injected state", async 
     {
       method: "eth_getStorageAt",
       params: [account, "0x1", "latest"],
+      result: `0x${"a".repeat(64)}`,
+    },
+    {
+      method: "eth_getStorageAt",
+      params: [account, `0x${"0".repeat(63)}1`, "latest"],
       result: `0x${"a".repeat(64)}`,
     },
   ];
@@ -333,7 +357,7 @@ test("local RPC executes a signed transfer and exposes its block, transaction, a
 test("local RPC initializes development balances from genesis allocations", async (t) => {
   const account = "0x5555555555555555555555555555555555555555";
   const { server, url } = await startTestServer({
-    chainId: 31_337n,
+    chainId: 8086n,
     allocations: { [account]: 123_456n },
   });
   t.after(() => new Promise((resolve, reject) => {

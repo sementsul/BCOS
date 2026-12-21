@@ -419,6 +419,9 @@ function dispatchMethod(request: JsonRpcRequest, options: ResolvedRpcOptions): u
   if (request.method === "bcos_simulateCom") {
     return simulateCom(request.params, options);
   }
+  if (request.method === "bcos_getStateRoot") {
+    return options.state.getStateRoot();
+  }
   if (request.method === "eth_call") {
     return simulateContractCall(request.params, options).returnData;
   }
@@ -512,12 +515,7 @@ function dispatchMethod(request: JsonRpcRequest, options: ResolvedRpcOptions): u
   }
   if (request.method === "eth_getStorageAt") {
     const [address, slot] = getPositionalParams(request.params, 3);
-    const slotNumber = parseHexQuantity(slot, "storage slot");
-    if (slotNumber > ((1n << 256n) - 1n)) {
-      throw new RpcFailure(-32602, "storage slot must fit in 32 bytes.");
-    }
-    const storageKey = `0x${slotNumber.toString(16).padStart(64, "0")}`;
-    return options.state.getStorage(parseAddress(address), storageKey);
+    return options.state.getStorage(parseAddress(address), parseStorageSlot(slot));
   }
 
   throw new RpcFailure(-32601, "Method not found");
@@ -810,6 +808,25 @@ function parseHexQuantity(value: unknown, name: string): bigint {
     throw new RpcFailure(-32602, `${name} must be a canonical 0x-prefixed hex quantity.`);
   }
   return BigInt(value);
+}
+
+/**
+ * Accepts the storage slot as either a canonical quantity or a 32-byte
+ * storage word. Wallets and standard libraries (ethers, viem, web3.py) send
+ * the padded word form, so both encodings must work.
+ */
+function parseStorageSlot(value: unknown): string {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]+$/.test(value)) {
+    throw new RpcFailure(-32602, "storage slot must be a 0x-prefixed hex value.");
+  }
+  if (value.length > 66) {
+    throw new RpcFailure(-32602, "storage slot must fit in 32 bytes.");
+  }
+  const slotNumber = BigInt(value);
+  if (slotNumber > ((1n << 256n) - 1n)) {
+    throw new RpcFailure(-32602, "storage slot must fit in 32 bytes.");
+  }
+  return `0x${slotNumber.toString(16).padStart(64, "0")}`;
 }
 
 function parseSafeInteger(value: unknown, name: string, maximum: number): number {

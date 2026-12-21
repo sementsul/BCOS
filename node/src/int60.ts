@@ -16,6 +16,7 @@ import { RealModeMemory } from "./memory.js";
 
 export const INT60_CARRY_FLAG = 0x0001;
 export const INT60_CONTEXT_SIZE = 108;
+export const INT60_CHAIN_ID = 8086;
 const MAX_NESTED_CALL_DEPTH = 16;
 const UINT64_MAX = (1n << 64n) - 1n;
 export const INT60_GAS = {
@@ -53,6 +54,7 @@ export interface NestedContractCall {
   gas: GasMeter;
   depth: number;
   maxCallDepth: number;
+  executingContracts?: ReadonlySet<string>;
 }
 
 export interface NestedContractResult {
@@ -75,6 +77,7 @@ export interface Int60ExecutionContext {
   returnData?: Uint8Array;
   callDepth?: number;
   maxCallDepth?: number;
+  executingContracts?: ReadonlySet<string>;
   invokeContract?: (request: NestedContractCall) => NestedContractResult;
 }
 
@@ -93,6 +96,8 @@ export function createInt60Handler(context: Int60ExecutionContext): InterruptHan
   }
   const maxCallDepth = context.maxCallDepth ?? MAX_NESTED_CALL_DEPTH;
   const callDepth = context.callDepth ?? 0;
+  const executingContracts = new Set<string>(context.executingContracts ?? []);
+  executingContracts.add(contractAddress);
   if (
     !Number.isSafeInteger(maxCallDepth) ||
     maxCallDepth < 1 ||
@@ -133,6 +138,7 @@ export function createInt60Handler(context: Int60ExecutionContext): InterruptHan
           origin,
           callDepth,
           maxCallDepth,
+          executingContracts,
           registers,
           memory,
         );
@@ -140,6 +146,11 @@ export function createInt60Handler(context: Int60ExecutionContext): InterruptHan
         return handleLog(context, contractAddress, registers, memory);
       case 0x0b:
         return handleU256(context, registers, memory);
+      case 0x0c:
+        context.gas.charge(INT60_GAS.context);
+        writeSegmented(memory, registers.es, registers.di, bytesOfWord(8086n));
+        succeed(registers);
+        return;
       default:
         fail(registers);
         return;
@@ -266,6 +277,7 @@ function handleCrossContract(
   origin: string,
   callDepth: number,
   maxCallDepth: number,
+  executingContracts: ReadonlySet<string>,
   registers: CpuRegisters,
   memory: RealModeMemory,
 ): void {
@@ -275,6 +287,10 @@ function handleCrossContract(
   }
 
   const target = bytesToAddress(readSegmented(memory, registers.ds, registers.si, 20));
+  if (executingContracts.has(target)) {
+    fail(registers);
+    return;
+  }
   const value = readUint256(readSegmented(memory, registers.ds, registers.dx, 32));
   const calldata = readSegmented(memory, registers.ds, registers.bx, registers.cx);
   const maximumReturnLength = registers.bp;
@@ -304,6 +320,7 @@ function handleCrossContract(
       gas: context.gas,
       depth: callDepth + 1,
       maxCallDepth,
+      executingContracts,
     });
     if (!result.success || result.returnData.length > maximumReturnLength) {
       nestedState.rollback();
@@ -433,10 +450,14 @@ function readUint256(bytes: Uint8Array): bigint {
   return value;
 }
 
-function uint256ToBytes(value: bigint): Uint8Array {
+function bytesOfWord(value: bigint): Uint8Array {
   const output = new Uint8Array(32);
   writeBigEndian(output, value);
   return output;
+}
+
+function uint256ToBytes(value: bigint): Uint8Array {
+  return bytesOfWord(value);
 }
 
 function writeBigEndian(target: Uint8Array, value: bigint): void {

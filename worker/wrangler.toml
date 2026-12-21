@@ -4,11 +4,14 @@ compatibility_date = "2026-12-01"
 
 [vars]
 BSC_CHAIN_ID = "97"
-BCOS_LOGICAL_CHAIN_ID = "31337"
+BCOS_LOGICAL_CHAIN_ID = "8086"
 DOS_INBOX_ADDRESS = ""
 BSC_START_BLOCK = ""
 BSC_CONFIRMATIONS = "15"
 BSC_MAX_BLOCKS_PER_SYNC = "100"
+# Comma-separated fallback BSC RPC endpoints; the indexer rotates to the next
+# endpoint when the previous one fails.
+BSC_RPC_FALLBACK_URLS = ""
 
 [[d1_databases]]
 binding = "DB"

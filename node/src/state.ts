@@ -1,4 +1,6 @@
 import { assertU256 } from "./u256.js";
+import { encodeRlp } from "./rlp.js";
+import { keccak256Hex } from "./keccak.js";
 
 export const ZERO_STORAGE_WORD = `0x${"0".repeat(64)}`;
 const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
@@ -73,6 +75,29 @@ export class StateManager {
   getStorage(address: string, key: string): string {
     const normalizedKey = normalizeStorageWord(key, "storage key");
     return this.getAccount(address).storage.get(normalizedKey) ?? ZERO_STORAGE_WORD;
+  }
+
+  getStateRoot(): string {
+    const accounts = this.getAllAccounts().map((account) => {
+      const storage = [...account.storage.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, value]) => [
+          Uint8Array.from(Buffer.from(key.slice(2), "hex")),
+          Uint8Array.from(Buffer.from(value.slice(2), "hex")),
+        ]);
+      const balanceBytes = new Uint8Array(32);
+      for (let index = 31, value = account.balance; index >= 0; index -= 1, value >>= 8n) balanceBytes[index] = Number(value & 0xffn);
+      const nonceBytes = new Uint8Array(32);
+      for (let index = 31, value = account.nonce; index >= 0; index -= 1, value >>= 8n) nonceBytes[index] = Number(value & 0xffn);
+      return [
+        Uint8Array.from(Buffer.from(account.address.slice(2), "hex")),
+        balanceBytes,
+        nonceBytes,
+        account.code,
+        storage,
+      ];
+    });
+    return keccak256Hex(encodeRlp(accounts));
   }
 
   getAllAccounts(): readonly AccountSnapshot[] {

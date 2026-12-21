@@ -103,6 +103,7 @@ export async function deriveInboxState(
   let logicalBlockNumber = 0n;
   let receipts = 0;
   const statements: D1PreparedStatement[] = [];
+  const seenLogicalTransactionHashes = new Set<string>();
   const genesisParent = `0x${"0".repeat(64)}`;
   const genesisHash = derivedBlockHash(logicalChainId, 0n, genesisParent, Uint8Array.of());
   let parentBlockHash = genesisHash;
@@ -144,6 +145,12 @@ export async function deriveInboxState(
       throw error;
     }
     if (decoded.hash !== row.event_key.toLowerCase()) continue;
+    // The same signed envelope can be submitted in multiple BSC carrier
+    // transactions. Canonicalize it to its first finalized occurrence so a
+    // replay cannot create duplicate logical blocks/receipts or poison the
+    // derived_transactions primary key.
+    if (seenLogicalTransactionHashes.has(decoded.hash)) continue;
+    seenLogicalTransactionHashes.add(decoded.hash);
 
     logicalBlockNumber += 1n;
     const root = state.beginTransaction();

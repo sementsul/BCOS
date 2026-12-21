@@ -29,6 +29,7 @@ export interface D1Database {
 export interface Env {
   DB: D1Database;
   BSC_RPC_URL?: string;
+  BSC_RPC_FALLBACK_URLS?: string;
   BSC_CHAIN_ID?: string;
   BCOS_LOGICAL_CHAIN_ID?: string;
   DOS_INBOX_ADDRESS?: string;
@@ -87,7 +88,7 @@ export async function syncInboxEvents(
   fetcher: typeof fetch = fetch,
 ): Promise<SyncResult> {
   const config = readConfig(env);
-  const rpc = createRpcClient(config.rpcUrl, fetcher);
+  const rpc = createRpcClient(config.rpcUrls, fetcher);
   const actualChainId = parseRpcQuantity(await rpc("eth_chainId", []), "chain ID");
   if (actualChainId !== config.chainId) {
     throw new Error(`BSC RPC chain ID mismatch: expected ${config.chainId}, received ${actualChainId}.`);
@@ -386,7 +387,7 @@ async function getBlockHash(
 }
 
 function readConfig(env: Env): {
-  rpcUrl: string;
+  rpcUrls: string[];
   chainId: number;
   contractAddress: string;
   startBlock: number;
@@ -416,8 +417,24 @@ function readConfig(env: Env): {
     throw new Error("BSC_START_BLOCK must be configured as a non-negative decimal integer.");
   }
 
+  const rpcUrls = [rpcUrl.href];
+  if (env.BSC_RPC_FALLBACK_URLS !== undefined) {
+    for (const value of env.BSC_RPC_FALLBACK_URLS.split(",")) {
+      const trimmed = value.trim();
+      if (trimmed === "") continue;
+      let fallbackUrl: URL;
+      try {
+        fallbackUrl = new URL(trimmed);
+      } catch {
+        throw new Error("BSC_RPC_FALLBACK_URLS must contain valid HTTPS URLs.");
+      }
+      if (fallbackUrl.protocol !== "https:") throw new Error("BSC_RPC_FALLBACK_URLS URLs must use HTTPS.");
+      rpcUrls.push(fallbackUrl.href);
+    }
+  }
+
   return {
-    rpcUrl: rpcUrl.href,
+    rpcUrls,
     chainId: parseDecimalSafeInteger(env.BSC_CHAIN_ID, "BSC_CHAIN_ID"),
     contractAddress,
     startBlock: parseDecimalSafeInteger(env.BSC_START_BLOCK, "BSC_START_BLOCK"),
@@ -426,30 +443,38 @@ function readConfig(env: Env): {
   };
 }
 
-function createRpcClient(rpcUrl: string, fetcher: typeof fetch) {
+function createRpcClient(rpcUrls: string[], fetcher: typeof fetch) {
   let id = 0;
   return async (method: string, params: unknown[]): Promise<unknown> => {
     const requestId = ++id;
-    const response = await fetcher(rpcUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
-    });
-    if (!response.ok) throw new Error(`BSC RPC request failed with HTTP ${response.status}.`);
-    const payload: unknown = await response.json();
-    if (!isRecord(payload)) throw new Error("BSC RPC returned a malformed JSON-RPC response.");
-    const rpcResponse = payload as RpcResponse;
-    if (rpcResponse.jsonrpc !== "2.0" || rpcResponse.id !== requestId) {
-      throw new Error("BSC RPC returned a mismatched JSON-RPC response.");
+    let lastError: unknown;
+    for (const rpcUrl of rpcUrls) {
+      try {
+        const response = await fetcher(rpcUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
+        });
+        if (!response.ok) throw new Error(`BSC RPC request failed with HTTP ${response.status}.`);
+        const payload: unknown = await response.json();
+        if (!isRecord(payload)) throw new Error("BSC RPC returned a malformed JSON-RPC response.");
+        const rpcResponse = payload as RpcResponse;
+        if (rpcResponse.jsonrpc !== "2.0" || rpcResponse.id !== requestId) {
+          throw new Error("BSC RPC returned a mismatched JSON-RPC response.");
+        }
+        if (rpcResponse.error !== undefined) {
+          const code = typeof rpcResponse.error.code === "number" ? rpcResponse.error.code : "unknown";
+          throw new Error(`BSC RPC returned error ${code}.`);
+        }
+        if (!Object.prototype.hasOwnProperty.call(rpcResponse, "result")) {
+          throw new Error("BSC RPC response omitted its result.");
+        }
+        return rpcResponse.result;
+      } catch (error) {
+        lastError = error;
+      }
     }
-    if (rpcResponse.error !== undefined) {
-      const code = typeof rpcResponse.error.code === "number" ? rpcResponse.error.code : "unknown";
-      throw new Error(`BSC RPC returned error ${code}.`);
-    }
-    if (!Object.prototype.hasOwnProperty.call(rpcResponse, "result")) {
-      throw new Error("BSC RPC response omitted its result.");
-    }
-    return rpcResponse.result;
+    throw lastError instanceof Error ? lastError : new Error("BSC RPC request failed.");
   };
 }
 

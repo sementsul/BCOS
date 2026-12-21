@@ -13,6 +13,11 @@ export interface DosBootDiagnostics {
   readonly note: string;
 }
 
+export interface Fat12DiskImageOptions {
+  /** Allow a physical disk image to contain sectors beyond the BPB volume. */
+  allowTrailingSectors?: boolean;
+}
+
 export class DiskImageError extends Error {
   constructor(message: string) {
     super(message);
@@ -30,7 +35,10 @@ export class Fat12DiskImage {
   readonly sectorsPerTrack: number;
   readonly headCount: number;
   readonly totalSectors: number;
+  readonly physicalSectorCount: number;
   readonly rootEntryCount: number;
+  /** Media descriptor byte from the BPB, for BIOS drive type detection. */
+  readonly mediaByte: number;
 
   private readonly image: Uint8Array;
   private readonly reservedSectors: number;
@@ -42,7 +50,7 @@ export class Fat12DiskImage {
   private readonly firstDataSector: number;
   private readonly clusterCount: number;
 
-  constructor(source: Uint8Array) {
+  constructor(source: Uint8Array, options: Fat12DiskImageOptions = {}) {
     if (source.byteLength < 512) {
       throw new DiskImageError("Disk image is shorter than one boot sector.");
     }
@@ -59,10 +67,15 @@ export class Fat12DiskImage {
     this.reservedSectors = this.readUint16(this.image, 14);
     this.fatCount = this.image[16]!;
     this.rootEntryCount = this.readUint16(this.image, 17);
+    this.mediaByte = this.image[21]!;
     const totalSectors16 = this.readUint16(this.image, 19);
     this.sectorsPerFat = this.readUint16(this.image, 22);
     const totalSectors32 = this.readUint32(this.image, 32);
     this.totalSectors = totalSectors16 || totalSectors32;
+    if (this.image.byteLength % this.bytesPerSector !== 0) {
+      throw new DiskImageError("Image length is not a whole number of sectors.");
+    }
+    this.physicalSectorCount = this.image.byteLength / this.bytesPerSector;
 
     if (this.bytesPerSector !== 512) {
       throw new DiskImageError("Only 512-byte sectors are supported.");
@@ -86,7 +99,10 @@ export class Fat12DiskImage {
     ) {
       throw new DiskImageError("Invalid FAT12 BIOS parameter block.");
     }
-    if (this.image.byteLength !== this.totalSectors * this.bytesPerSector) {
+    if (
+      this.physicalSectorCount < this.totalSectors ||
+      (this.physicalSectorCount !== this.totalSectors && options.allowTrailingSectors !== true)
+    ) {
       throw new DiskImageError("Image length does not match the BPB sector count.");
     }
 
@@ -123,12 +139,35 @@ export class Fat12DiskImage {
   }
 
   readSector(lba: number): Uint8Array {
-    if (!Number.isInteger(lba) || lba < 0 || lba >= this.totalSectors) {
+    if (!Number.isInteger(lba) || lba < 0 || lba >= this.physicalSectorCount) {
       throw new DiskImageError("Sector address is outside the disk image.");
     }
     const offset = lba * this.bytesPerSector;
     return this.image.slice(offset, offset + this.bytesPerSector);
   }
+
+  /**
+* Writes one sector back into the image.
+*
+* The emulator exposes a writable disk so that a guest DOS can format,
+* install a boot sector and build files. Writes never change the image
+* length, so the FAT12 geometry stays valid.
+*/
+writeSector(lba: number, data: Uint8Array): void {
+if (!Number.isInteger(lba) || lba < 0 || lba >= this.physicalSectorCount) {
+throw new DiskImageError("Sector address is outside the disk image.");
+}
+if (data.length !== this.bytesPerSector) {
+throw new DiskImageError("A sector write must be exactly one sector long.");
+}
+const offset = lba * this.bytesPerSector;
+this.image.set(data, offset);
+}
+
+/** Returns a copy of the whole image, for persisting a mutated disk. */
+snapshot(): Uint8Array {
+return this.image.slice();
+}
 
   listRootDirectory(): readonly Fat12DirectoryEntry[] {
     const entries: Fat12DirectoryEntry[] = [];

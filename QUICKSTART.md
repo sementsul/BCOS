@@ -37,7 +37,7 @@ This runs:
 .\scripts\run-local.ps1
 ```
 
-By default it listens at `http://127.0.0.1:8545/` with chain ID `31337`.
+By default it listens at `http://127.0.0.1:8545/` with chain ID `8086`.
 
 Configure an optional genesis account:
 

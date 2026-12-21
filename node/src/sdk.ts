@@ -46,6 +46,7 @@ export interface ComCallContext {
   timestamp?: bigint;
   callDepth?: number;
   maxCallDepth?: number;
+  executingContracts?: ReadonlySet<string>;
   invokeContract?: (request: NestedContractCall) => NestedContractResult;
 }
 
@@ -126,6 +127,7 @@ export function executeComInTransaction(
     logs: [],
     maxCallDepth: call.maxCallDepth,
     callDepth: call.callDepth,
+    executingContracts: call.executingContracts,
     invokeContract: call.invokeContract ?? ((request) => {
       const nestedCode = request.state.getCode(request.address);
       if (nestedCode.length === 0) return { success: false, returnData: new Uint8Array() };
@@ -143,6 +145,7 @@ export function executeComInTransaction(
             timestamp: request.timestamp,
             callDepth: request.depth,
             maxCallDepth: request.maxCallDepth,
+            executingContracts: request.executingContracts,
           },
         });
         return {

@@ -15,9 +15,16 @@ export {
   loadComProgram,
 } from "./dos-program.js";
 export type { ComProgramOptions, LoadedComProgram } from "./dos-program.js";
+export {
+  decodeSubmitTransactionCalldata,
+  encodeSubmitTransactionCalldata,
+  logicalTransactionHash,
+  submitTransactionSelector,
+} from "./carrier.js";
 export { GasMeter, OutOfGasError } from "./gas-meter.js";
 export {
   createInt60Handler,
+  INT60_CHAIN_ID,
   INT60_CONTEXT_SIZE,
   INT60_CARRY_FLAG,
   INT60_GAS,

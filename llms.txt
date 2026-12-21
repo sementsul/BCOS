@@ -1,0 +1,35 @@
+# BCOS / Chain ID 8086
+
+BCOS is a deterministic logical execution network for DOS `.COM` programs. It
+uses BNB Smart Chain only for settlement/data availability and does not execute
+EVM bytecode.
+
+- Logical chain ID: `8086`
+- Runtime: deterministic DOS-like real-mode `.COM` execution
+- Settlement carrier: BNB Smart Chain through `DosInbox`
+- RPC methods: Ethereum-style JSON-RPC method names with a BCOS-native
+  transaction and `.COM` call convention (not EVM bytecode execution)
+- Node implementation: `node/` and `worker/`
+- Emulator/diagnostic tools: `emulator8086/`
+- Machine-readable protocol schemas: `spec/`
+- Full architecture: `NETWORK_ARCHITECTURE.md`
+- Agent operating instructions: `AGENTS.md`
+- `.COM` ABI: `COM_ABI.md`
+
+Deterministic simulation entry point:
+
+```text
+node emulator8086/scripts/run-com.mjs --bin <contract.com> --steps 50000
+```
+
+The command accepts JSON on stdin and returns JSON on stdout:
+
+```json
+{
+  "status": "ok",
+  "stepsUsed": 0,
+  "returnDataHex": "0x",
+  "stateDiff": {},
+  "error": null
+}
+```

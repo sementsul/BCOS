@@ -101,6 +101,12 @@ test("context syscall writes sender, origin, value, block, timestamp, and addres
   assert.equal(Buffer.from(data.subarray(88)).toString("hex"), CONTRACT.slice(2));
 });
 
+test("chain ID syscall writes the 8086 domain identifier", () => {
+  const setupResult = setup();
+  invoke(setupResult, 0x0c, { es: SEGMENT, di: 0x440 });
+  assert.equal(Buffer.from(read(setupResult.memory, 0x440, 32)).toString("hex"), `${"0".repeat(60)}1f96`);
+});
+
 test("BNB transfer syscall debits the contract and credits the recipient", () => {
   const setupResult = setup();
   const recipient = "0x4444444444444444444444444444444444444444";
@@ -111,6 +117,19 @@ test("BNB transfer syscall debits the contract and credits the recipient", () =>
   invoke(setupResult, 6, { ds: SEGMENT, si: 0x500, dx: 0x540 });
   assert.equal(setupResult.transaction.getBalance(CONTRACT), 65n);
   assert.equal(setupResult.transaction.getBalance(recipient), 35n);
+});
+
+test("BNB transfer syscall reads a full 256-bit amount through the DX memory pointer", () => {
+  const setupResult = setup();
+  const recipient = "0x4444444444444444444444444444444444444444";
+  const amount = 1_000_000_000_000_000_000n;
+  setupResult.transaction.setBalance(CONTRACT, amount * 2n);
+  write(setupResult.memory, 0x500, Buffer.from(recipient.slice(2), "hex"));
+  write(setupResult.memory, 0x540, bytesOfWord(amount));
+
+  invoke(setupResult, 6, { ds: SEGMENT, si: 0x500, dx: 0x540 });
+  assert.equal(setupResult.transaction.getBalance(CONTRACT), amount);
+  assert.equal(setupResult.transaction.getBalance(recipient), amount);
 });
 
 test("keccak and ecrecover precompiles write 32-byte outputs", () => {
@@ -174,6 +193,16 @@ test("nested calls commit on success and roll back on failure", () => {
   );
 });
 
+test("cross-contract calls fail when the target chain is already executing", () => {
+  const setupResult = setup({
+    executingContracts: new Set([CONTRACT, TARGET]),
+  });
+  write(setupResult.memory, 0x741, Buffer.from(TARGET.slice(2), "hex"));
+  write(setupResult.memory, 0x781, bytesOfWord(0n));
+  const result = invoke(setupResult, 9, { ds: SEGMENT, si: 0x741, dx: 0x781, cx: 0, bp: 0 });
+  assert.equal(result.cpuRegisters.flags & INT60_CARRY_FLAG, INT60_CARRY_FLAG);
+});
+
 test("log and U256 syscalls preserve EVM topic and arithmetic formats", () => {
   const setupResult = setup();
   const topic = bytesOfWord(0xabcden);
@@ -219,7 +248,7 @@ test("log and U256 syscalls preserve EVM topic and arithmetic formats", () => {
 
 test("invalid syscall inputs set carry and out-of-gas remains an execution error", () => {
   const setupResult = setup({ gas: new GasMeter(0n) });
-  const invalid = invoke(setupResult, 0x0c);
+  const invalid = invoke(setupResult, 0x0d);
   assert.notEqual(invalid.cpuRegisters.flags & INT60_CARRY_FLAG, 0);
   assert.throws(
     () => invoke(setupResult, 5, { es: SEGMENT, di: 0x900 }),

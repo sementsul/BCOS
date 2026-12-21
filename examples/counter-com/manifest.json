@@ -1,0 +1,11 @@
+{
+  "artifacts": [
+    {
+      "name": "counter",
+      "version": "1.0.0",
+      "path": "../examples/counter-com/counter.com",
+      "chunkCount": 1,
+      "artifactHash": "0x5f469534459714bf945bc12a422c7e75637740f70b6483f8e2d393eac054421c"
+    }
+  ]
+}

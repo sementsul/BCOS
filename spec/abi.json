@@ -1,0 +1,76 @@
+{
+  "contractName": "DosInbox",
+  "functions": [
+    {
+      "name": "submitTransaction",
+      "stateMutability": "nonpayable",
+      "type": "function",
+      "inputs": [{ "name": "envelope", "type": "bytes" }],
+      "outputs": [{ "name": "logicalTransactionHash", "type": "bytes32" }]
+    },
+    {
+      "name": "publishArtifact",
+      "stateMutability": "nonpayable",
+      "type": "function",
+      "inputs": [
+        { "name": "artifactId", "type": "bytes32" },
+        { "name": "artifactHash", "type": "bytes32" },
+        { "name": "chunkIndex", "type": "uint32" },
+        { "name": "chunkCount", "type": "uint32" },
+        { "name": "data", "type": "bytes" }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "anchorSnapshot",
+      "stateMutability": "nonpayable",
+      "type": "function",
+      "inputs": [
+        { "name": "snapshotHash", "type": "bytes32" },
+        { "name": "checkpointBlock", "type": "uint64" },
+        { "name": "checkpointBlockHash", "type": "bytes32" },
+        { "name": "stateSchema", "type": "uint32" },
+        { "name": "vmVersion", "type": "uint32" },
+        { "name": "contentUri", "type": "string" }
+      ],
+      "outputs": []
+    }
+  ],
+  "events": [
+    {
+      "name": "DosTransaction",
+      "type": "event",
+      "anonymous": false,
+      "inputs": [
+        { "name": "logicalTransactionHash", "type": "bytes32", "indexed": true },
+        { "name": "sender", "type": "address", "indexed": true },
+        { "name": "envelope", "type": "bytes", "indexed": false }
+      ]
+    },
+    {
+      "name": "ArtifactChunk",
+      "type": "event",
+      "anonymous": false,
+      "inputs": [
+        { "name": "artifactId", "type": "bytes32", "indexed": true },
+        { "name": "artifactHash", "type": "bytes32", "indexed": true },
+        { "name": "chunkIndex", "type": "uint32", "indexed": false },
+        { "name": "chunkCount", "type": "uint32", "indexed": false },
+        { "name": "data", "type": "bytes", "indexed": false }
+      ]
+    },
+    {
+      "name": "StateSnapshotAnchored",
+      "type": "event",
+      "anonymous": false,
+      "inputs": [
+        { "name": "snapshotHash", "type": "bytes32", "indexed": true },
+        { "name": "checkpointBlock", "type": "uint64", "indexed": false },
+        { "name": "checkpointBlockHash", "type": "bytes32", "indexed": false },
+        { "name": "stateSchema", "type": "uint32", "indexed": false },
+        { "name": "vmVersion", "type": "uint32", "indexed": false },
+        { "name": "contentUri", "type": "string", "indexed": false }
+      ]
+    }
+  ]
+}

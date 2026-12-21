@@ -63,6 +63,11 @@ test("Worker serves read-only Ethereum account methods from D1", async () => {
       params: [address, "0x1", "latest"],
       result: `0x${"a".repeat(64)}`,
     },
+    {
+      method: "eth_getStorageAt",
+      params: [address, `0x${"0".repeat(63)}1`, "latest"],
+      result: `0x${"a".repeat(64)}`,
+    },
   ];
 
   for (const [id, call] of calls.entries()) {

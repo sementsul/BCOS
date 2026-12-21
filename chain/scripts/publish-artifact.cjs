@@ -18,12 +18,18 @@ async function main() {
       "Set DOS_ARTIFACT_PATH, DOS_ARTIFACT_NAME, and DOS_ARTIFACT_VERSION before publishing.",
     );
   }
-  if (network.name !== "bscTestnet") {
+  const isLocal = network.name === "hardhat" || network.name === "localhost";
+  if (isLocal && process.env.BCOS_ALLOW_LOCAL_DEPLOY !== "1") {
+    throw new Error(
+      "Artifact publication on a local network requires BCOS_ALLOW_LOCAL_DEPLOY=1.",
+    );
+  }
+  if (!isLocal && network.name !== "bscTestnet") {
     throw new Error("Artifact publication is restricted to bscTestnet in this script.");
   }
 
   const actualNetwork = await ethers.provider.getNetwork();
-  if (actualNetwork.chainId !== 97n) {
+  if (!isLocal && actualNetwork.chainId !== 97n) {
     throw new Error(`Expected BSC testnet chain ID 97, got ${actualNetwork.chainId}.`);
   }
 

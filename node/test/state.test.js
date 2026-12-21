@@ -53,6 +53,20 @@ test("rollback discards changes and snapshots do not expose mutable state", () =
   assert.equal(state.getCode(ACCOUNT_A)[0], 0xf4);
 });
 
+test("state root is deterministic and changes with balances", () => {
+  const state = new StateManager();
+  const transaction = state.beginTransaction();
+  transaction.setBalance(ACCOUNT_A, 100n);
+  transaction.commit();
+  const root = state.getStateRoot();
+  assert.equal(root, state.getStateRoot());
+
+  const other = state.beginTransaction();
+  other.setBalance(ACCOUNT_A, 101n);
+  other.commit();
+  assert.notEqual(state.getStateRoot(), root);
+});
+
 test("failed transfers do not partially change the transaction", () => {
   const state = new StateManager();
   const setup = state.beginTransaction();

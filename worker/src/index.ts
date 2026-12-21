@@ -19,6 +19,22 @@ const MAX_INSTRUCTION_LIMIT = 1_000_000;
 const MAX_BODY_BYTES = 1_048_576;
 const MAX_BATCH_SIZE = 10;
 const MAX_U256 = (1n << 256n) - 1n;
+const CACHEABLE_METHODS = new Set([
+  "eth_blockNumber",
+  "eth_getBalance",
+  "eth_getCode",
+  "eth_getStorageAt",
+  "eth_getTransactionCount",
+]);
+const ISOLATE_CACHE_TTL_MS = 2_000;
+const CACHE_API_TTL_SECONDS = 3;
+
+interface CacheEntry {
+  value: unknown;
+  expiresAt: number;
+}
+
+const isolateCache = new Map<string, CacheEntry>();
 
 export type { Env } from "./indexer.js";
 
@@ -104,12 +120,49 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   try {
     const result = await processPayload(payload, env);
+    await writeEdgeCache(request, payload, result);
     return result === undefined
       ? new Response(null, { status: 204 })
       : jsonResponse(200, result);
   } catch (error) {
     console.error("Unexpected Worker RPC failure.", error);
     return jsonResponse(200, errorResponse(null, -32603, "Internal error"));
+  }
+}
+
+interface EdgeCache {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+}
+
+function edgeCache(): EdgeCache | undefined {
+  const globalCache = globalThis as { caches?: { default?: EdgeCache } };
+  return globalCache.caches?.default;
+}
+
+function isCacheableRequest(payload: unknown): boolean {
+  if (Array.isArray(payload)) {
+    return payload.length > 0 && payload.every(isCacheableRequest);
+  }
+  if (!isRecord(payload)) return false;
+  return typeof payload.method === "string" && CACHEABLE_METHODS.has(payload.method);
+}
+
+async function writeEdgeCache(
+  request: Request,
+  requestPayload: unknown,
+  responsePayload: unknown,
+): Promise<void> {
+  const cache = edgeCache();
+  if (cache === undefined || responsePayload === undefined) return;
+  if (!isCacheableRequest(requestPayload)) return;
+  const key = new Request(request.url, { method: "GET" });
+  const response = jsonResponse(200, responsePayload);
+  response.headers.set("Cache-Control", `public, max-age=${CACHE_API_TTL_SECONDS}`);
+  try {
+    await cache.put(key, response);
+  } catch (error) {
+    console.error("Worker edge cache write failed.", error);
   }
 }
 
@@ -186,7 +239,11 @@ async function processRequest(value: unknown, env: Env): Promise<JsonRpcResponse
   }
 
   try {
-    return { jsonrpc: JSON_RPC_VERSION, id: request.id, result: await dispatch(request, env) };
+    const cacheKey = cacheKeyFor(request);
+    const cached = cacheKey === undefined ? undefined : readIsolateCache(cacheKey);
+    const result = cached === undefined ? await dispatch(request, env) : cached;
+    if (cacheKey !== undefined && cached === undefined) writeIsolateCache(cacheKey, result);
+    return { jsonrpc: JSON_RPC_VERSION, id: request.id, result };
   } catch (error) {
     if (error instanceof RpcFailure) {
       return errorResponse(request.id, error.code, error.message);
@@ -306,8 +363,7 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   if (request.method === "eth_getStorageAt") {
     const [address, slot] = getPositionalParams(request.params, 3);
     const parsedAddress = parseAddress(address);
-    const slotNumber = parseHexQuantity(slot, "storage slot");
-    const storageKey = `0x${slotNumber.toString(16).padStart(64, "0")}`;
+    const storageKey = parseStorageSlot(slot);
     const row = await env.DB.prepare(
       "SELECT value FROM contract_storage WHERE address = ? AND slot = ?",
     )
@@ -774,9 +830,26 @@ function parseHexQuantity(value: unknown, name: string): bigint {
   return result;
 }
 
+/**
+ * Accepts the storage slot as either a canonical quantity or a 32-byte
+ * storage word, because wallets and standard libraries send the padded form.
+ */
+function parseStorageSlot(value: unknown): string {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]+$/.test(value)) {
+    throw new RpcFailure(-32602, "storage slot must be a 0x-prefixed hex value.");
+  }
+  if (value.length > 66) {
+    throw new RpcFailure(-32602, "storage slot must fit in 32 bytes.");
+  }
+  const slotNumber = BigInt(value);
+  if (slotNumber > ((1n << 256n) - 1n)) {
+    throw new RpcFailure(-32602, "storage slot must fit in 32 bytes.");
+  }
+  return `0x${slotNumber.toString(16).padStart(64, "0")}`;
+}
+
 function parseSafeInteger(value: unknown, name: string, maximum: number): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > maximum) {
-    throw new RpcFailure(-32602, `${name} must be an integer from 1 to ${maximum}.`);
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > maximum) {    throw new RpcFailure(-32602, `${name} must be an integer from 1 to ${maximum}.`);
   }
   return value;
 }
@@ -793,6 +866,26 @@ function bytesToHex(bytes: Uint8Array): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function cacheKeyFor(request: JsonRpcRequest): string | undefined {
+  if (!CACHEABLE_METHODS.has(request.method)) return undefined;
+  return `${request.method}:${JSON.stringify(request.params ?? null)}`;
+}
+
+function readIsolateCache(key: string): unknown {
+  const entry = isolateCache.get(key);
+  if (entry === undefined) return undefined;
+  if (entry.expiresAt <= Date.now()) {
+    isolateCache.delete(key);
+    return undefined;
+  }
+  return entry.value;
+}
+
+function writeIsolateCache(key: string, value: unknown): void {
+  if (isolateCache.size >= 512) isolateCache.clear();
+  isolateCache.set(key, { value, expiresAt: Date.now() + ISOLATE_CACHE_TTL_MS });
 }
 
 function isValidId(value: unknown): value is JsonRpcId {

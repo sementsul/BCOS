@@ -58,3 +58,38 @@ The RPC listens only on `127.0.0.1:8545` from the host and uses an ephemeral in-
 
 See [`node/README.md`](node/README.md) for source-audit findings, architecture constraints, and the staged roadmap.
 See [`DEPLOYMENT.md`](DEPLOYMENT.md) for BSC Testnet inbox deployment and current RPC limitations.
+
+## Machine-readable surface
+
+- [`AGENTS.md`](AGENTS.md) — operating instructions for coding agents and bots.
+- [`llms.txt`](llms.txt) — short protocol index.
+- [`COM_ABI.md`](COM_ABI.md) — the DOS `.COM` contract ABI and syscall table.
+- [`spec/abi.json`](spec/abi.json) — `DosInbox` ABI.
+- [`spec/envelope.schema.json`](spec/envelope.schema.json) — signed envelope schema.
+- [`spec/bridge-message.schema.json`](spec/bridge-message.schema.json) — bridge message schema.
+- [`spec/eip155-8086.json`](spec/eip155-8086.json) — chain-list entry template.
+- [`examples/counter-com/`](examples/counter-com/) — assembler source and a compiled `.COM`.
+- [`examples/arb-bot/`](examples/arb-bot/) — reference bot that reads pool reserves over RPC.
+
+## Launch documents
+
+- [`LAUNCH_PLAN.md`](LAUNCH_PLAN.md) — honest status of the four launch goals.
+- [`LAUNCH_RUNBOOK.md`](LAUNCH_RUNBOOK.md) — the exact sequence from this
+  repository to a funded network, with abort conditions.
+- [`THREAT_MODEL.md`](THREAT_MODEL.md) — trust boundaries and audit readiness.
+- [`operator/`](operator/) — how a third party runs an RPC endpoint.
+
+Deterministic `.COM` runner (JSON in, JSON out):
+
+```powershell
+cd emulator8086
+npm run build
+node scripts/run-com.mjs --bin ..\examples\counter-com\counter.com --input 0xdeadbeef --steps 50000
+```
+
+Local MCP server for agents (`simulate_com_tx`, `diagnose_dos_image`):
+
+```powershell
+cd emulator8086
+'{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node scripts/mcp-server.mjs
+```

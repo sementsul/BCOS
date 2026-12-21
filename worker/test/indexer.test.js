@@ -483,6 +483,65 @@ test("rejects unconfigured and mismatched BSC networks instead of indexing data"
   assert.equal(db.checkpoints.size, 0);
 });
 
+test("rotates to a fallback BSC RPC when the primary endpoint fails", async () => {
+  const db = new FakeD1();
+  const hashes = new Map(Array.from({ length: 60 }, (_, block) => [block, blockHash(block)]));
+  const working = createRpc(hashes);
+  const attemptedUrls = [];
+  const env = {
+    ...createEnv(db),
+    BSC_RPC_FALLBACK_URLS: "https://bsc-fallback.example/",
+  };
+  const fetcher = async (url, init) => {
+    attemptedUrls.push(url);
+    if (url.startsWith("https://bsc-fallback.example/")) return working(url, init);
+    return new Response("upstream unavailable", { status: 503 });
+  };
+
+  const result = await syncInboxEvents(env, fetcher);
+  assert.equal(result.indexedToBlock, 45);
+  assert.ok(attemptedUrls.some((url) => url.startsWith("https://bsc-fallback.example/")));
+});
+
+test("caches read-only account lookups in the isolate", async () => {
+  const db = new FakeD1();
+  db.accounts.set("0x1111111111111111111111111111111111111111", {
+    address: "0x1111111111111111111111111111111111111111",
+    balance: "42",
+    nonce: "0",
+    code: "0x",
+  });
+  const env = { ...createEnv(db), BCOS_LOGICAL_CHAIN_ID: "8086" };
+  const body = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_getBalance",
+    params: ["0x1111111111111111111111111111111111111111", "latest"],
+  });
+  const first = await handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  }), env);
+  assert.deepEqual(await first.json(), {
+    jsonrpc: "2.0",
+    id: 1,
+    result: "0x2a",
+  });
+
+  db.accounts.clear();
+  const second = await handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  }), env);
+  assert.deepEqual(await second.json(), {
+    jsonrpc: "2.0",
+    id: 1,
+    result: "0x2a",
+  });
+});
+
 test("rejects logs whose block hash is not canonical", async () => {
   const db = new FakeD1();
   const hashes = new Map(Array.from({ length: 60 }, (_, block) => [block, blockHash(block)]));
@@ -497,6 +556,47 @@ test("rejects logs whose block hash is not canonical", async () => {
   await assert.rejects(() => syncInboxEvents(createEnv(db), fetcher), /non-canonical block 12/);
   assert.equal(db.events.size, 0);
   assert.equal(db.checkpoints.size, 0);
+});
+
+test("accepts a carrier envelope produced by a wallet signature for chain 8086", async () => {
+  // Produced by `chain/scripts/e2e-carrier.cjs`: a wallet signs the logical
+  // transaction, the relayer publishes it through DosInbox.submitTransaction.
+  const envelope = "0x02f86d821f9680843b9aca008477359400830186a09433333333333333333333333333333333333333338080c080a098d6701febbca1fa0426412c2d4cab62c3341cfe1b43f8478fec0bc99449d463a01087deb107a736de96cb3a083de03315bfcbeb376da2acd893270d43abdc5910";
+  const logicalHash = keccak256Hex(Uint8Array.from(Buffer.from(envelope.slice(2), "hex")));
+  const sender = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
+  const senderTopic = `0x${"0".repeat(24)}${sender.slice(2)}`;
+
+  const event = decodeInboxEvent(
+    [TOPICS.transaction, logicalHash, senderTopic],
+    encodeTransactionData(envelope),
+  );
+  assert.equal(event.type, "transaction");
+  assert.equal(event.key, logicalHash);
+  assert.equal(event.data.envelope, envelope);
+  assert.equal(event.data.sender, sender);
+
+  const db = new FakeD1();
+  db.checkpoints.set(12, { block_number: 12, block_hash: blockHash(12) });
+  db.replayGenesisAccounts.set(sender, {
+    address: sender,
+    balance: "1000000000000000000",
+    nonce: "0",
+    code: "0x",
+  });
+  db.events.set(`${logicalHash}:0`, {
+    transaction_hash: `0x${"a".repeat(64)}`,
+    log_index: 0,
+    block_number: 12,
+    block_hash: blockHash(12),
+    event_type: "transaction",
+    event_key: logicalHash,
+    event_data: JSON.stringify({ sender, envelope }),
+  });
+
+  const result = await deriveInboxState(db, "8086");
+  assert.equal(result.transactions, 1);
+  assert.equal(result.receipts, 1);
+  assert.equal(result.logicalBlocks, 1);
 });
 
 test("derives native BNB state and receipt data from an indexed signed envelope", async () => {
@@ -548,6 +648,43 @@ test("derives native BNB state and receipt data from an indexed signed envelope"
     },
     { logicalBlocks: 1, transactions: 1, receipts: 1 },
   );
+  assert.equal(db.accounts.get("0x1111111111111111111111111111111111111111").balance, "123");
+  assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "1");
+});
+
+test("replay includes a signed logical transaction only once across duplicate BSC carriers", async () => {
+  const db = new FakeD1();
+  db.checkpoints.set(51, { block_number: 51, block_hash: blockHash(51) });
+  db.replayGenesisAccounts.set("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf", {
+    address: "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+    balance: "1000000000000000000",
+    nonce: "0",
+    code: "0x",
+  });
+  const envelope = "0xf8648084773594008252089411111111111111111111111111111111111111117b8081e6a0f31aa0defcbf9b0cc7cfc94c3e2004851563d3dee43ba99e76bc6716f1506ffda00e5d7fffb651da695d383767d8656de08765525175ce0a839e948904b749e39c";
+  const hash = "0x19da34960e8508584f73727465b674d95c025fe0214df3e19623e0265431aee2";
+  for (const [blockNumber, carrierSuffix] of [[50, "a"], [51, "b"]]) {
+    const carrierHash = `0x${carrierSuffix.repeat(64)}`;
+    db.events.set(`${carrierHash}:0`, {
+      transaction_hash: carrierHash,
+      log_index: 0,
+      block_number: blockNumber,
+      block_hash: blockHash(blockNumber),
+      event_type: "transaction",
+      event_key: hash,
+      event_data: JSON.stringify({
+        sender: "0x2222222222222222222222222222222222222222",
+        envelope,
+      }),
+    });
+  }
+
+  const result = await deriveInboxState(db, "97");
+  assert.equal(result.logicalBlocks, 1);
+  assert.equal(result.receipts, 1);
+  assert.equal(db.derivedTransactions.size, 1);
+  assert.equal(db.derivedReceipts.size, 1);
+  assert.equal(db.derivedBlocks.size, 2);
   assert.equal(db.accounts.get("0x1111111111111111111111111111111111111111").balance, "123");
   assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "1");
 });

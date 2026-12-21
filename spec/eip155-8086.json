@@ -1,0 +1,26 @@
+{
+  "name": "BCOS",
+  "chain": "BCOS",
+  "chainId": 8086,
+  "networkId": 8086,
+  "rpc": [
+    "http://127.0.0.1:8545"
+  ],
+  "faucets": [],
+  "nativeCurrency": {
+    "name": "BNB",
+    "symbol": "BNB",
+    "decimals": 18
+  },
+  "features": [
+    {
+      "name": "EIP155"
+    }
+  ],
+  "faucetUrls": [],
+  "infoURL": "https://github.com/your-org/bcos/blob/main/NETWORK_ARCHITECTURE.md",
+  "shortName": "bcos",
+  "chainSlug": "bcos",
+  "iconUrls": [],
+  "explorers": []
+}

@@ -104,6 +104,17 @@ test("rejects images with invalid signatures, dimensions, and path traversal", (
   assert.throws(() => disk.readSector(2880), /outside the disk image/);
 });
 
+test("trailing physical sectors are opt-in and remain outside the FAT volume", () => {
+  const image = Buffer.concat([makeBootFloppy(), Buffer.alloc(BYTES_PER_SECTOR, 0x5a)]);
+  assert.throws(() => new Fat12DiskImage(image), /Image length/);
+
+  const disk = new Fat12DiskImage(image, { allowTrailingSectors: true });
+  assert.equal(disk.totalSectors, SECTOR_COUNT);
+  assert.equal(disk.physicalSectorCount, SECTOR_COUNT + 1);
+  assert.equal(disk.readSector(SECTOR_COUNT)[0], 0x5a);
+  assert.throws(() => disk.readSector(SECTOR_COUNT + 1), /outside the disk image/);
+});
+
 test("detects corrupt FAT chains rather than returning partial file contents", () => {
   const image = makeBootFloppy();
   setFat12Entry(image, 2, 2);

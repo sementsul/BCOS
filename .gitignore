@@ -6,3 +6,7 @@ cache/
 .env
 .env.*
 *.log
+# Third-party MS-DOS sources and build output (MIT, but not project source).
+vendor/
+build-work/
+*.img

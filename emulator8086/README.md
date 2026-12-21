@@ -15,7 +15,7 @@
   wraparound, снапшоты и изолированные клоны.
 - `src/disk-image.ts` — read-only парсер FAT12: сигнатура загрузочного сектора,
   BPB, файлы 8.3 из корневого каталога, FAT-цепочки, проверка целостности.
-- `test/` — 19 тестов Node test runner.
+- `test/` — детерминированные тесты CPU, BIOS, памяти и FAT12.
 
 ## Запуск
 
@@ -24,6 +24,24 @@ cd emulator8086
 npm ci
 npm test
 ```
+
+Для ограниченной диагностики загрузочного сектора внешнего FAT12-образа
+(образ не меняется; вывод содержит причину остановки, IVT, BIOS/port calls и
+последние инструкции):
+
+```powershell
+npm run boot:diagnose -- "C:\path\to\Dos4.01.img" --steps 250000
+```
+
+Для физического образа, чей файл содержит сектора сверх длины FAT-тома в BPB,
+это нужно явно разрешить:
+
+```powershell
+npm run boot:diagnose -- "C:\path\to\msdos4m.img" --allow-trailing-sectors --steps 250000 --enter-count 8
+```
+
+Диагностический runner не доказывает DOS boot: `UnsupportedOpcodeError`,
+переход в ROM/данные и исчерпание лимита отражаются как результаты прогона.
 
 ## Границы (честно задокументировано)
 

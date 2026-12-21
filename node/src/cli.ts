@@ -5,7 +5,7 @@ import { createLocalRpcServer } from "./local-rpc.js";
 const host = process.env.BCOS_RPC_HOST ?? "127.0.0.1";
 const portText = process.env.BCOS_RPC_PORT ?? "8545";
 const port = Number(portText);
-const chainId = parseChainId(process.env.BCOS_CHAIN_ID ?? "31337");
+const chainId = parseChainId(process.env.BCOS_CHAIN_ID ?? "8086");
 const allocations = parseAllocations(process.env.BCOS_GENESIS_ALLOCATIONS);
 const engineJwtSecret = process.env.BCOS_ENGINE_JWT_SECRET;
 if (engineJwtSecret === undefined || engineJwtSecret.length < 32) {

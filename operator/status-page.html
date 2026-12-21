@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BCOS node status</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 ui-sans-serif, system-ui, sans-serif; margin: 0; padding: 2rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  p.sub { margin: 0 0 1.5rem; opacity: .7; }
+  table { border-collapse: collapse; width: 100%; max-width: 60rem; }
+  th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid rgba(128,128,128,.3); }
+  th { font-weight: 600; opacity: .8; font-size: .85rem; text-transform: uppercase; letter-spacing: .03em; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .ok { color: #1a7f37; font-weight: 600; }
+  .bad { color: #b42318; font-weight: 600; }
+  .warn { color: #b54708; font-weight: 600; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body>
+<h1>BCOS (Chain ID 8086) node status</h1>
+<p class="sub">Live liveness and latency of public RPC endpoints. A node is only
+considered healthy when it answers <code>eth_chainId</code> with
+<code>0x1f96</code>.</p>
+<table>
+  <thead>
+    <tr><th>Endpoint</th><th>Status</th><th>Chain ID</th><th>Block</th><th>Latency</th><th>Checked</th></tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+const ENDPOINTS = [
+  "http://127.0.0.1:8545",
+  // Add the public endpoints here as operators publish them.
+];
+
+async function probe(url) {
+  const started = performance.now();
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    if (payload.error) throw new Error(payload.error.message ?? "RPC error");
+    const latency = Math.round(performance.now() - started);
+    const chainId = payload.result;
+    let block = "-";
+    try {
+      const blockResponse = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "eth_blockNumber", params: [] }),
+        signal: AbortSignal.timeout(5000),
+      });
+      const blockPayload = await blockResponse.json();
+      if (blockPayload.result) block = String(parseInt(blockPayload.result, 16));
+    } catch { /* block height is best effort */ }
+    const healthy = String(chainId).toLowerCase() === "0x1f96";
+    return { url, status: healthy ? "ok" : "warn", chainId, block, latency };
+  } catch (error) {
+    return { url, status: "bad", chainId: "-", block: "-", latency: null, error: String(error.message ?? error) };
+  }
+}
+
+async function refresh() {
+  const tbody = document.getElementById("rows");
+  const results = await Promise.all(ENDPOINTS.map(probe));
+  tbody.replaceChildren(...results.map((result) => {
+    const row = document.createElement("tr");
+    const cells = [
+      `<code>${result.url}</code>`,
+      `<span class="${result.status}">${result.status}</span>`,
+      result.chainId,
+      result.block,
+      result.latency === null ? "-" : `${result.latency} ms`,
+      new Date().toLocaleTimeString(),
+    ];
+    for (const value of cells) {
+      const cell = document.createElement("td");
+      cell.innerHTML = value;
+      if (value.includes("ms") || /^\\d+$/.test(value)) cell.className = "num";
+      row.appendChild(cell);
+    }
+    return row;
+  }));
+}
+
+refresh();
+setInterval(refresh, 60_000);
+</script>
+</body>
+</html>

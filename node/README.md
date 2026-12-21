@@ -89,7 +89,7 @@ Implement deterministic DOS behavior and INT 60h integration in a separately del
 - `npm run build` — compile `src/` to `dist/`.
 - `npm run typecheck` — run strict TypeScript checks without emitting files.
 - `npm test` — build and run the current Node test suite; add focused tests with each behavior increment.
-- `npm run rpc` — build and start the loopback JSON-RPC server on `127.0.0.1:8545`; it defaults to ephemeral chain ID 31337 and exposes a limited local transaction/receipt API, executing DOS programs rather than EVM bytecode.
+- `npm run rpc` — build and start the loopback JSON-RPC server on `127.0.0.1:8545`; it defaults to ephemeral chain ID 8086 and exposes a limited local transaction/receipt API, executing DOS programs rather than EVM bytecode.
 
 The Cloudflare Worker package is in `../worker`. See [`../DEPLOYMENT.md`](../DEPLOYMENT.md) for local Worker testing and the guarded testnet deployment steps.
 

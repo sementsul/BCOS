@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BCOS signed transaction envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rawTransaction", "logicalChainId"],
+  "properties": {
+    "rawTransaction": {
+      "type": "string",
+      "pattern": "^0x(?:[0-9a-fA-F]{2})+$",
+      "description": "Signed Legacy (0xf8...) or EIP-1559 (0x02) transaction."
+    },
+    "logicalChainId": {
+      "type": ["integer", "string"],
+      "const": 8086
+    }
+  }
+}
