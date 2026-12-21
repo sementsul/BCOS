@@ -51,7 +51,10 @@ contract BcosBridge {
 
     address[] public validators;
     mapping(address => bool) public isValidator;
-    uint256 public immutable threshold;
+    /// @notice The number of validator signatures a message needs.
+    /// @dev The owner may rotate the committee, but the threshold can never be
+    ///      higher than the committee can reach.
+    uint256 public threshold;
     uint64 public immutable localChainId;
     uint64 public immutable remoteChainId;
     address public immutable localToken;
@@ -74,6 +77,8 @@ contract BcosBridge {
     mapping(uint256 => bool) public consumedInboundNonces;
 
     event ValidatorsUpdated(address[] validators, uint256 threshold);
+    event OwnershipTransferStarted(address indexed previousOwner, address indexed newOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
     event Deposited(
         uint64 indexed sourceChainId,
         uint256 indexed nonce,
@@ -114,8 +119,13 @@ contract BcosBridge {
     error InvalidThreshold();
     error TooManyValidators();
     error DuplicateValidator();
+    error NotOwner();
+    error NotPendingOwner();
+    error SameOwner();
+    error NoPendingOwner();
 
     constructor(
+        address owner_,
         address[] memory validators_,
         uint256 threshold_,
         uint64 localChainId_,
@@ -124,6 +134,7 @@ contract BcosBridge {
         address remoteToken_,
         uint256 finalityConfirmations_
     ) {
+        if (owner_ == address(0)) revert NotOwner();
         if (validators_.length == 0 || validators_.length > MAX_VALIDATORS) {
             revert InvalidValidator();
         }
@@ -138,6 +149,7 @@ contract BcosBridge {
             isValidator[validator] = true;
             validators.push(validator);
         }
+        owner = owner_;
         validatorsCount = validators_.length;
         threshold = threshold_;
         localChainId = localChainId_;
@@ -149,6 +161,76 @@ contract BcosBridge {
     }
 
     uint256 public validatorsCount;
+
+    /// @notice The account that may rotate the committee and hand the bridge over.
+    /// @dev In production this is a multisig, so that no single key can change
+    ///      the set of validators that guard the funds.
+    address public owner;
+
+    /// @notice The account that has been offered the ownership.
+    address public pendingOwner;
+
+    /// @notice The account that has been offered the publisher role.
+    /// @dev The manifest keeps the same two step handover, so that a mistyped
+    ///      address cannot lock the network out of its own manifest.
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert NotOwner();
+        _;
+    }
+
+    /**
+     * @notice Offers the ownership to another account.
+     * @dev The new owner has to accept, so that a wrong address cannot
+     *      transfer the bridge to nobody.
+     */
+    function transferOwnership(address newOwner_) external onlyOwner {
+        if (newOwner_ == address(0)) revert InvalidValidator();
+        if (newOwner_ == owner) revert SameOwner();
+        pendingOwner = newOwner_;
+        emit OwnershipTransferStarted(owner, newOwner_);
+    }
+
+    /**
+     * @notice Accepts the ownership that was offered.
+     */
+    function acceptOwnership() external {
+        if (msg.sender != pendingOwner) revert NotPendingOwner();
+        address previous = owner;
+        owner = pendingOwner;
+        pendingOwner = address(0);
+        emit OwnershipTransferred(previous, owner);
+    }
+
+    /**
+     * @notice Replaces the validator committee.
+     * @dev Only the owner may do this, and the new set has to satisfy the same
+     *      rules as the deployment: no duplicates, and a threshold that the
+     *      committee can still reach.
+     */
+    function setValidators(address[] calldata newValidators, uint256 newThreshold) external onlyOwner {
+        if (newValidators.length == 0 || newValidators.length > MAX_VALIDATORS) {
+            revert InvalidValidator();
+        }
+        if (newThreshold == 0 || newThreshold > newValidators.length) revert InvalidThreshold();
+        for (uint256 index = 0; index < newValidators.length; index += 1) {
+            address validator = newValidators[index];
+            if (validator == address(0)) revert InvalidValidator();
+            for (uint256 other = 0; other < index; other += 1) {
+                if (newValidators[other] == validator) revert DuplicateValidator();
+            }
+        }
+        for (uint256 index = 0; index < validators.length; index += 1) {
+            isValidator[validators[index]] = false;
+        }
+        delete validators;
+        for (uint256 index = 0; index < newValidators.length; index += 1) {
+            validators.push(newValidators[index]);
+            isValidator[newValidators[index]] = true;
+        }
+        validatorsCount = newValidators.length;
+        threshold = newThreshold;
+        emit ValidatorsUpdated(newValidators, newThreshold);
+    }
 
     /**
      * @notice Locks `amount` of the local token and starts a transfer to

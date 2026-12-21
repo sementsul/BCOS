@@ -19,6 +19,7 @@ const BSC_CHAIN_ID = 97;
 const BASE_CHAIN_ID = 8453;
 const RECIPIENT = "0x3333333333333333333333333333333333333333";
 const FINALITY_CONFIRMATIONS = 5;
+const OWNER = "0x9999999999999999999999999999999999999999";
 
 async function deployToken() {
   const token = await ethers.deployContract("MockToken");
@@ -29,6 +30,7 @@ async function deployToken() {
 async function deployBridge(token, overrides = {}) {
   const factory = await ethers.getContractFactory("BcosBridge");
   const bridge = await factory.deploy(
+    overrides.owner ?? (await ethers.getSigners())[0].address,
     overrides.validators ?? VALIDATOR_ADDRESSES,
     overrides.threshold ?? 2,
     overrides.localChainId ?? BSC_CHAIN_ID,
@@ -93,23 +95,76 @@ describe("BcosBridge", function () {
     const factory = await ethers.getContractFactory("BcosBridge");
     const token = await deployToken();
     await expect(
-      factory.deploy([], 1, BSC_CHAIN_ID, BASE_CHAIN_ID, await token.getAddress(), RECIPIENT, 1),
+      factory.deploy(OWNER, [], 1, BSC_CHAIN_ID, BASE_CHAIN_ID, await token.getAddress(), RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidValidator");
     await expect(
-      factory.deploy(VALIDATOR_ADDRESSES, 0, BSC_CHAIN_ID, BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
+      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 0, BSC_CHAIN_ID, BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidThreshold");
     await expect(
-      factory.deploy(VALIDATOR_ADDRESSES, 4, BSC_CHAIN_ID, BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
+      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 4, BSC_CHAIN_ID, BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidThreshold");
     await expect(
-      factory.deploy(VALIDATOR_ADDRESSES, 1, BSC_CHAIN_ID, BSC_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
+      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 1, BSC_CHAIN_ID, BSC_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidChainPair");
+  });
+
+  it("hands the ownership over in two steps and only to the owner", async function () {
+    const token = await deployToken();
+    const bridge = await deployBridge(token);
+    const [deployer, other] = await ethers.getSigners();
+
+    expect(await bridge.owner()).to.equal(deployer.address);
+    await expect(bridge.connect(other).transferOwnership(other.address)).to.be.revertedWithCustomError(
+      bridge,
+      "NotOwner",
+    );
+
+    await expect(bridge.transferOwnership(other.address))
+      .to.emit(bridge, "OwnershipTransferStarted")
+      .withArgs(deployer.address, other.address);
+    expect(await bridge.pendingOwner()).to.equal(other.address);
+    expect(await bridge.owner()).to.equal(deployer.address);
+
+    await expect(bridge.connect(other).acceptOwnership())
+      .to.emit(bridge, "OwnershipTransferred")
+      .withArgs(deployer.address, other.address);
+    expect(await bridge.owner()).to.equal(other.address);
+    expect(await bridge.pendingOwner()).to.equal(ethers.ZeroAddress);
+  });
+
+  it("rotates the committee only through the owner and forgets the old validators", async function () {
+    const token = await deployToken();
+    const bridge = await deployBridge(token);
+    const [, other] = await ethers.getSigners();
+    const replacement = "0x8888888888888888888888888888888888888888";
+
+    await expect(bridge.connect(other).setValidators([replacement], 1)).to.be.revertedWithCustomError(
+      bridge,
+      "NotOwner",
+    );
+
+    await expect(bridge.setValidators([replacement], 1))
+           .to.emit(bridge, "ValidatorsUpdated")
+           .withArgs([replacement], 1);
+    expect(await bridge.threshold()).to.equal(1n);
+    expect(await bridge.validatorsCount()).to.equal(1n);
+    expect(await bridge.isValidator(replacement)).to.equal(true);
+    expect(await bridge.isValidator(VALIDATOR_ADDRESSES[0])).to.equal(false);
+  });
+
+  it("rejects a duplicate validator in a rotated committee", async function () {
+    const token = await deployToken();
+    const bridge = await deployBridge(token);
+    await expect(
+      bridge.setValidators([VALIDATOR_ADDRESSES[0], VALIDATOR_ADDRESSES[0]], 1),
+    ).to.be.revertedWithCustomError(bridge, "DuplicateValidator");
   });
 
   it("rejects a duplicate validator", async function () {
     const factory = await ethers.getContractFactory("BcosBridge");
     await expect(
       factory.deploy(
+        OWNER,
         [VALIDATOR_ADDRESSES[0], VALIDATOR_ADDRESSES[0]],
         1,
         BSC_CHAIN_ID,

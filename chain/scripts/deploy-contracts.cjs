@@ -38,6 +38,8 @@ async function deployContracts(options = {}) {
     manifestAddress = await manifest.getAddress();
   }
 
+  // The owner of the bridge, which in production is a multisig.
+  const owner = options.owner ?? (await signer.getAddress());
   let bridge = null;
   let bridgeToken = null;
   if (validators.length > 0) {
@@ -59,6 +61,7 @@ async function deployContracts(options = {}) {
       ? bridgeToken
       : ethers.getAddress(options.remoteToken.toLowerCase());
     bridge = await ethers.deployContract("BcosBridge", [
+      owner,
       validators,
       threshold,
       localChainId,
