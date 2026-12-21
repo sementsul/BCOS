@@ -4,6 +4,23 @@ Contracts of the logical chain are DOS `.COM` programs. They call the
 network through `INT 60h`, and every contract includes `bcos.inc`, which
 holds the fixed addresses of the system area and the macros for the calls.
 
+## The deposit contract
+
+`DEPOSIT.asm` locks a deposit on chain 8086. The value that comes with the
+call stays in the contract, and the contract announces the deposit with an
+event, so that a relayer can find it without reading the whole state.
+
+| | |
+|---|---|
+| selector | `0xf340fa01`, the first four bytes of `keccak256("deposit(address)")` |
+| calldata | the selector followed by the recipient, 24 bytes in all |
+| topic | `keccak256("Deposit(address,uint256)")` |
+| event data | the recipient, 20 bytes, followed by the value, 32 bytes, big endian |
+| value | the value of the call, which stays in the contract |
+
+The event is checked in `node/test/deposit-com.test.mjs`, which runs the
+assembled program in the engine of the node and reads the log back.
+
 ## The interface
 
 `bcos.inc` gives a contract:
@@ -21,29 +38,32 @@ holds the fixed addresses of the system area and the macros for the calls.
 The context sits at `0290h` in memory and holds the sender, the origin, the
 value, the block number, the timestamp and the address of the contract.
 
-## Two traps of a COM file
+## Three traps of a COM file
 
 **The file offset and the address are not the same number.** A COM file is
 loaded at the program segment prefix, so the assembler numbers the file from
 zero while the processor numbers the memory from the prefix. The `org 100h`
-at the top of a contract lines the two up for the code, and the addresses of
-the system area are therefore written a hundred lower in the source than they
-are in memory: a context that lives at `0290h` is `0190h` in the source.
-`bcos.inc` holds that shift in one place.
+at the top of a contract lines the two up for the code. The addresses of the
+system area are written the way the processor sees them, and the buffers of
+a contract follow the code, where both count the same way.
 
 **A plain 8086 has no near conditional jump.** The two byte opcode `0F` is
 `POP CS` on that processor, so the assembler reaches for a near jump when a
 target is out of reach of a short one, and the program then runs something
 the processor cannot run. Every conditional jump of a contract has to be a
-short jump, which is why the failure exit sits at the top of the program and
-why a contract that grows too large has to be restructured.
+short jump, which is why every check of a contract leaves the program right
+where it stands instead of jumping to an exit somewhere else.
+
+**There is no double word form on a plain 8086.** A `mov` of four bytes
+carries the operand size prefix `66h`, which the processor does not know.
+The topic of the event is written as sixteen words instead, each of them the
+way the processor stores it.
 
 ## The buffers
 
-The working buffers are declared with `rb` at the end of the contract, after
-an `org` that places them at `0400h` in memory, well past the context that
-ends at `02FCh`. The assembler lays them out, so they cannot overlap each
-other, the context or the code.
+The working buffers are declared with `rb` after the code of the contract.
+The assembler lays them out, so they cannot overlap each other, the context
+or the code.
 
 ## Writing a contract
 
