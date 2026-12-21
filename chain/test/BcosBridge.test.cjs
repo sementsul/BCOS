@@ -160,6 +160,58 @@ describe("BcosBridge", function () {
     ).to.be.revertedWithCustomError(bridge, "DuplicateValidator");
   });
 
+  it("bridges the native asset when the local token is the zero address", async function () {
+    const factory = await ethers.getContractFactory("BcosBridge");
+    const bridge = await factory.deploy(
+      OWNER,
+      VALIDATOR_ADDRESSES,
+      2,
+      BSC_CHAIN_ID,
+      BASE_CHAIN_ID,
+      ethers.ZeroAddress,
+      ethers.ZeroAddress,
+      1,
+    );
+    await bridge.waitForDeployment();
+
+    const [user] = await ethers.getSigners();
+    const amount = 500n;
+    await expect(bridge.connect(user).deposit(RECIPIENT, amount, { value: amount })).to.emit(
+      bridge,
+      "Deposited",
+    );
+    expect(await ethers.provider.getBalance(bridge.getAddress())).to.equal(amount);
+
+    // The destination side holds the liquidity.
+    await user.sendTransaction({ to: bridge.getAddress(), value: amount });
+
+    const block = await ethers.provider.getBlock("latest");
+    const sourceBlockHash = ethers.keccak256(ethers.toUtf8Bytes("native source block"));
+    await (await anchorCheckpoint(bridge, BASE_CHAIN_ID, sourceBlockHash)).wait();
+    const digest = await bridge.digest({
+      sourceChainId: BASE_CHAIN_ID,
+      sourceBlockHash,
+      sourceLogIndex: 0,
+      recipient: RECIPIENT,
+      token: ethers.ZeroAddress,
+      amount,
+      destinationNonce: 0n,
+    });
+    const signatures = await signThreshold(bridge, digest, 2);
+    const before = await ethers.provider.getBalance(RECIPIENT);
+    await expect(bridge.release({
+      sourceChainId: BASE_CHAIN_ID,
+      sourceBlockHash: ethers.keccak256(ethers.toUtf8Bytes("native source block")),
+      sourceLogIndex: 0,
+      recipient: RECIPIENT,
+      token: ethers.ZeroAddress,
+      amount,
+      destinationNonce: 0n,
+    }, signatures)).to.emit(bridge, "Released");
+    expect((await ethers.provider.getBalance(RECIPIENT)) - before).to.equal(amount);
+    expect(block).to.not.equal(undefined);
+  });
+
   it("rejects a duplicate validator", async function () {
     const factory = await ethers.getContractFactory("BcosBridge");
     await expect(

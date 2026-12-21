@@ -123,6 +123,7 @@ contract BcosBridge {
     error NotPendingOwner();
     error SameOwner();
     error NoPendingOwner();
+    error NativeAssetOnly();
 
     constructor(
         address owner_,
@@ -177,6 +178,12 @@ contract BcosBridge {
         if (msg.sender != owner) revert NotOwner();
         _;
     }
+
+    /**
+     * @notice Accepts the native asset, which is how the destination side is
+     *         funded when the bridge moves the native asset.
+     */
+    receive() external payable {}
 
     /**
      * @notice Offers the ownership to another account.
@@ -236,16 +243,22 @@ contract BcosBridge {
      * @notice Locks `amount` of the local token and starts a transfer to
      *         `recipient` on the remote chain.
      */
-    function deposit(address recipient, uint256 amount) external returns (uint256 nonce) {
+    function deposit(address recipient, uint256 amount) external payable returns (uint256 nonce) {
         if (recipient == address(0)) revert InvalidRecipient();
         if (amount == 0) revert InvalidAmount();
 
         nonce = outboundNonce++;
-        IERC20 token = IERC20(localToken);
-        uint256 balanceBefore = token.balanceOf(address(this));
-        token.transferFrom(msg.sender, address(this), amount);
-        uint256 received = token.balanceOf(address(this)) - balanceBefore;
-        if (received != amount) revert TransferFailed();
+        if (localToken == address(0)) {
+            // The native asset of the settlement chain.
+            if (msg.value != amount) revert InvalidAmount();
+        } else {
+            if (msg.value != 0) revert InvalidAmount();
+            IERC20 token = IERC20(localToken);
+            uint256 balanceBefore = token.balanceOf(address(this));
+            token.transferFrom(msg.sender, address(this), amount);
+            uint256 received = token.balanceOf(address(this)) - balanceBefore;
+            if (received != amount) revert TransferFailed();
+        }
 
         emit Deposited(
             localChainId,
@@ -312,7 +325,12 @@ contract BcosBridge {
         consumedInboundNonces[message.destinationNonce] = true;
         inboundNonce = message.destinationNonce + 1;
 
-        IERC20(localToken).transfer(message.recipient, message.amount);
+        if (localToken == address(0)) {
+            (bool sent, ) = message.recipient.call{value: message.amount}("");
+            if (!sent) revert TransferFailed();
+        } else {
+            IERC20(localToken).transfer(message.recipient, message.amount);
+        }
 
         emit Released(
             message.sourceChainId,
