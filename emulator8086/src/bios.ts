@@ -366,12 +366,11 @@ export class BiosServices {
       return;
     }
     if (functionCode === 0x15) {
-      // Get drive type. The drive type belongs in DL and MS-DOS reads it to
-      // lay the system files out, so DL = 0 is wrong: with it the 4.00 loader
-      // loads only 57 of the 66 sectors of IO.SYS. The corrected value moves
-      // MS-DOS onto the documented kernel relocation path, which this emulator
-      // does not reproduce yet, so the previous behaviour is kept until that
-      // path is emulated.
+      // Get drive type: only AH is defined (00h = no device, 01h = floppy
+      // without change line, 02h = floppy with change line, 03h = fixed
+      // disk). DL must keep the drive number: some BIOSes also place the
+      // floppy type in DL, and MS-DOS then takes that value for a drive
+      // number and reads from a drive that does not exist.
       registers.ax = (registers.dx & 0xff) === 0 ? 0x0100 : 0x0000;
       this.setCarry(registers, false);
       return;

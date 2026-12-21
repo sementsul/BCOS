@@ -216,21 +216,37 @@ why the network base image stays `Dos4.01.img` while a licence-clean MS-DOS
 come from one tree.
 
 One emulator deviation remains open and is recorded here because it is a real
-specification error with a measured effect. INT 13h AH=15h must return the
-drive type in DL (01h = 360 K, 04h = 1.44 M); the implementation still leaves
-DL at zero. The effect is measured: with DL at zero the MS-DOS 4.00 loader
-loads only 57 of the 66 sectors of IO.SYS, so the SYSINIT patch block is never
-read from the disk and the tail of the boot sector survives at physical
-`0x7BF6`, which is the byte the patch copy then reads. Returning the correct
-drive type removes that failure completely: all images, including the 4.00
-build from the MIT sources, then reach the relocated kernel at segment
-`0x0286` instead of crashing at `9c12:368c`. That path is not finished in this
-emulator, so the previous behaviour is kept until the relocation is emulated:
-the kernel image is copied into `0x0286` only partially and the code area
-stays zeroed, and the relocation is interrupted at an `INT3` byte whose
-correct dispatch target has to be established. `INT3` itself is now
-implemented, since the 8086 defines it as a one-byte software interrupt.
-No claim of a working MS-DOS 4.00 boot is made.
+specification error with a measured effect. INT 13h AH=15h defines only AH
+(00h = no device, 01h = floppy without change line, 02h = floppy with change
+line, 03h = fixed disk); some BIOSes also return the floppy type in DL, and
+MS-DOS then takes that value for a drive number and reads from a drive that
+does not exist, so DL must keep the drive number. The implementation follows
+that rule.
+
+With that in place the remaining difference is measured directly. The MS-DOS
+4.00 loader reads `IO.SYS` cluster by cluster from LBA 16 upwards, two sectors
+at a time, and stops at LBA 71: 57 of the 66 sectors reach memory, and the
+file tail that holds the SYSINIT patch block is never loaded, so the pattern
+`IO.SYS[0x79C5..0x79E5]` is not present anywhere in low memory. The 4.01
+loader reads 65 of 66 sectors and the same pattern is present at physical
+`0x7BE6`. The SYSINIT patch copy then reads one byte from that area: at
+`0x7C06` in the 4.01 image it is the correct `0x50`, at `0x7BF6` in the 4.00
+image it is `0x91`, a byte of the stale boot sector, and the corrupted byte is
+copied into SYSINIT, after which the relative `call 0x3686` lands in the
+embedded BPB table instead of code. The loader's own data block holds the
+correct BPB in both images, so the early stop is internal to the 4.00 loader
+and not caused by a wrong value from the emulator. The same early stop
+happens in the MS-DOS 4.00 image rebuilt from the MIT sources, byte for byte,
+so it is a property of that loader with the 360 K geometry.
+
+That property disappears on the 1.44 M geometry. The MS-DOS 4.00 system files
+(`IO.SYS`, `MSDOS.SYS`, `COMMAND.COM`) assembled into a 1.44 M image boot to
+the prompt and print `Microsoft(R) MS-DOS(R) Version 4.00`, which makes the
+MIT-sourced MS-DOS 4.00 the licence-clean base image of the network. The
+published base image is therefore `msdos4-144.img`, built from the MIT
+sources by the owner and laid out on a 1.44 M floppy, while `Dos4.01.img`
+remains the regression reference. No claim is made about booting the 360 K
+MS-DOS 4.00 image, whose loader stops after 56 of the 66 sectors of `IO.SYS`.
 
 BIOS INT 13h AH=08h now reports the real drive type in `BL` (0x01 for a 360 K
 5.25" disk, 0x04 for 1.44 M) instead of a hard-coded 1.44 M value, together
