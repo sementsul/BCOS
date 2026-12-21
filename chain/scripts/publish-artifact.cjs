@@ -25,13 +25,14 @@ async function main() {
       "Artifact publication on a local network requires BCOS_ALLOW_LOCAL_DEPLOY=1.",
     );
   }
-  if (!isLocal && network.name !== "bscTestnet") {
-    throw new Error("Artifact publication is restricted to bscTestnet in this script.");
+  if (!isLocal && network.name !== "bscTestnet" && network.name !== "bscMainnet") {
+    throw new Error("Artifact publication is restricted to the BSC networks in this script.");
   }
 
   const actualNetwork = await ethers.provider.getNetwork();
-  if (!isLocal && actualNetwork.chainId !== 97n) {
-    throw new Error(`Expected BSC testnet chain ID 97, got ${actualNetwork.chainId}.`);
+  const expectedChainId = network.name === "bscMainnet" ? 56n : 97n;
+  if (!isLocal && actualNetwork.chainId !== expectedChainId) {
+    throw new Error(`Expected BSC chain ID ${expectedChainId}, got ${actualNetwork.chainId}.`);
   }
 
   const file = await fs.readFile(artifactPath);

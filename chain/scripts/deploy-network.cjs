@@ -48,12 +48,13 @@ async function main() {
   const localChainId = Number(process.env.DOS_TESTNET_LOCAL_CHAIN_ID ?? actual.chainId.toString());
   const remoteChainId = Number(process.env.DOS_TESTNET_REMOTE_CHAIN_ID ?? "8086");
   const remoteToken = process.env.DOS_TESTNET_REMOTE_TOKEN;
-  const validators = keys.validators.map((validator) => validator.address);
+  const validators = process.env.BRIDGE_SKIP === "1"
+    ? []
+    : keys.validators.map((validator) => validator.address);
 
   console.log(JSON.stringify({
     network: target,
     chainId: actual.chainId.toString(),
-    rpc: provider._getConnection().url ?? "unknown",
     deployer: signer.address,
     balance: ethers.formatEther(balance),
   }, null, 2));

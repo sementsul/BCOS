@@ -3,6 +3,41 @@
 The addresses and digests below are the ones that were actually published. The
 testnet deployment is a rehearsal, not a production deployment.
 
+## BSC mainnet (chain ID 56)
+
+| Item | Value |
+|---|---|
+| RPC | `https://bsc-dataseed.binance.org` with the other Binance seeds as fallbacks |
+| Deployer | `0x679cbB58c3F041CA323162e843aaB56077446F67` |
+| `DosInbox` | `0x7678891dabd35E3ce41814702DA2AcFF49accF8C` |
+| `NetworkManifest` | `0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5` |
+| `BcosBridge` | `0x91217bB800429A5cC5B88eaD8Cdc5Dc1F25F5cE5` |
+| Bridge local token | `0x9e0945719524D23394D93E8b1f3C356896b2E47A` (mock token, see below) |
+
+| Manifest | Value |
+|---|---|
+| Version | 1 |
+| Published at block | 140 699 132 |
+| DOS image commitment | `0x6ac902b6a7eb19268aaa7cb4880767d016e171a655edbdfb4657fc19d2f7299d` |
+| Artifact ID | `0xabb96cf9275950eb060a1580606e22417c97b237a25cc8efd42b8df52ecd2818` |
+| Artifact size | 1,474,560 bytes in 123 chunks, no gaps |
+| State schema | `0x0000000000000000000000000000000000000000000000000000000000000001` |
+| VM version | 1 |
+| Licence notice | MIT, 1080 bytes, stored on chain |
+
+The base image is `msdos4-144.img`: MS-DOS 4.00 built from the MIT licensed
+sources by the owner and laid out on a 1.44 M floppy. It boots to the prompt
+in the project emulator and prints `Microsoft(R) MS-DOS(R) Version 4.00`.
+
+The gas for the whole publication was about 0.0015 BNB at the 0.05 gwei floor
+of the chain, and roughly 0.03 BNB at 1 gwei.
+
+The bridge on the mainnet currently holds a mock token, because the asset of
+the logical chain is the native asset and the bridge contract only moves
+ERC-20 tokens. The final asset model has to be settled before the bridge is
+used with value: bridging the native asset means the contract has to learn to
+move it.
+
 ## BSC testnet (chain ID 97)
 
 | Item | Value |

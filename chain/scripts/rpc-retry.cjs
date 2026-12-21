@@ -6,7 +6,7 @@
  * again is the correct response: the transaction either made it to the
  * mempool or it did not, and a nonce check decides which.
  */
-const RETRYABLE = /limit exceeded|429|timeout|timed out|ECONNRESET|ECONNREFUSED|socket hang up|503|502|504|fetch failed|network error|gas price below minimum|intrinsic gas too low|replacement fee underpriced/i;
+const RETRYABLE = /limit exceeded|429|timeout|timed out|ECONNRESET|ECONNREFUSED|EPIPE|socket hang up|503|502|504|fetch failed|network error|disconnected before secure TLS|Client network socket|gas price below minimum|intrinsic gas too low|replacement fee underpriced/i;
 
 function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
