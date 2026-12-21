@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BCOS — chain 8086</title>
+<meta name="description" content="BCOS is a deterministic network whose contracts are DOS .COM programs, settled on BNB Smart Chain.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <nav class="wrap">
+    <a class="brand" href="index.html">BCOS<span>·8086</span></a>
+    <a href="index.html" class="active">Overview</a>
+    <a href="rpc.html">RPC endpoints</a>
+    <a href="https://github.com/sementsul/BCOS">Repository</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="hero">
+    <span class="badge">chain ID 0x1f96 · 8086 · settlement: BNB Smart Chain</span>
+    <h1>A network whose contracts are <em>DOS .COM programs</em>.</h1>
+    <p class="lead">
+      BCOS executes DOS programs, not EVM bytecode. A contract is a real
+      <code>.COM</code> file, loaded at <code>PSP:0100</code>, that reaches the
+      network through <code>INT 60h</code>. The settlement layer is BNB Smart
+      Chain: the transactions of the logical chain are carried there, and the
+      state of chain 8086 is derived from them.
+    </p>
+    <div class="grid">
+      <div class="card">
+        <h3>Deterministic by construction</h3>
+        <p>Execution is counted in instructions, not wall clock time. The same
+        program and the same input always produce the same state and the same
+        events.</p>
+      </div>
+      <div class="card">
+        <h3>A wallet that reads it</h3>
+        <p>The RPC surface is Ethereum shaped. A wallet connects to chain 8086,
+        signs a transaction, and the settlement chain carries it.</p>
+      </div>
+      <div class="card">
+        <h3>Bridge with a committee</h3>
+        <p>A transfer waits for a finalized block of the opposite chain. Two
+        of three validators have to sign, and the anchor has to be buried
+        under fifteen blocks before a value is released.</p>
+      </div>
+    </div>
+  </div>
+
+  <section>
+    <h2>How a transaction travels</h2>
+    <ol class="steps">
+      <li>
+        <div>
+          <strong>The contract runs on chain 8086</strong>
+          <p>A DOS program is loaded into the program segment prefix and calls
+          the network. It reads the execution context, locks what the call
+          carries and announces the result with an event.</p>
+        </div>
+      </li>
+      <li>
+        <div>
+          <strong>The signed envelope is carried by BSC</strong>
+          <p>The logical transaction is signed the way a wallet signs, with
+          the chain ID 8086, and handed to the inbox on the settlement chain.
+          The logical chain has no ledger of its own: it is derived from
+          those transactions.</p>
+        </div>
+      </li>
+      <li>
+        <div>
+          <strong>The state is derived, the blocks are served</strong>
+          <p>An indexer reads the inbox events of the settlement chain,
+          executes the DOS programs and writes the resulting blocks, receipts
+          and events into a database. The RPC serves that state over an
+          Ethereum shaped interface.</p>
+        </div>
+      </li>
+      <li>
+        <div>
+          <strong>A bridge waits for finality</strong>
+          <p>The relayer takes the finalized block of the logical chain,
+          signs the message with the validator keys, anchors it on the
+          settlement chain, waits for the depth and releases the value.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>The base image</h2>
+    <p>
+      The network boots MS-DOS 4.00, built from the MIT licensed sources of
+      the project and laid out on a 1.44 M floppy. It prints
+      <code>Microsoft(R) MS-DOS(R) Version 4.00</code> and reaches the prompt.
+      The image is published to the inbox in chunks, and the manifest names it
+      with a commitment and the licence notice.
+    </p>
+    <table>
+      <tr><th>Property</th><th>Value</th></tr>
+      <tr><td>Image size</td><td><code>1,474,560</code> bytes in <code>123</code> chunks</td></tr>
+      <tr><td>Commitment</td><td><code>0x6ac902b6a7eb19268aaa7cb4880767d016e171a655edbdfb4657fc19d2f7299d</code></td></tr>
+      <tr><td>Manifest version</td><td><code>1</code>, published at block <code>140699132</code></td></tr>
+      <tr><td>Licence</td><td>MIT, 1080 bytes, stored on chain</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Contracts on BNB Smart Chain</h2>
+    <table>
+      <tr><th>Contract</th><th>Address</th><th>Role</th></tr>
+      <tr><td>Inbox</td><td><code>0x7678891dabd35E3ce41814702DA2AcFF49accF8C</code></td><td>Carries the signed envelopes of the logical chain and publishes the base image</td></tr>
+      <tr><td>Manifest</td><td><code>0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5</code></td><td>Names the image and the contracts of a network version</td></tr>
+      <tr><td>Bridge</td><td><code>0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE</code></td><td>Anchors finalized blocks of the opposite chain and releases the value</td></tr>
+      <tr><td>Multisig</td><td><code>0x5A44f92e65f7a3bC9F14261d755249D29E9A544D</code></td><td>Owns the bridge and publishes the manifest, two of three signers</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>The contract interface</h2>
+    <p>
+      A DOS contract reaches the network with <code>INT 60h</code>. Every
+      contract includes one file, which holds the fixed addresses of the
+      system area and the macros for the calls, so that a contract never has
+      to remember a register number or an offset.
+    </p>
+    <table>
+      <tr><th>Call</th><th>What it does</th></tr>
+      <tr><td><code>AH=01h</code></td><td>Copy the calldata into a buffer, the length ends in AX</td></tr>
+      <tr><td><code>AH=03h</code>, <code>04h</code></td><td>Read and write a storage value</td></tr>
+      <tr><td><code>AH=05h</code></td><td>The execution context: sender, origin, value, block, time, address</td></tr>
+      <tr><td><code>AH=06h</code></td><td>Move the native asset</td></tr>
+      <tr><td><code>AH=07h</code></td><td>Keccak-256 of a string</td></tr>
+      <tr><td><code>AH=08h</code></td><td>Recover a signer from a signature</td></tr>
+      <tr><td><code>AH=09h</code></td><td>Call another contract</td></tr>
+      <tr><td><code>AH=0Ah</code></td><td>Emit an event</td></tr>
+      <tr><td><code>AH=0Bh</code></td><td>Arithmetic over 256 bit values</td></tr>
+      <tr><td><code>AH=0Ch</code></td><td>The chain ID, <code>0x8086</code></td></tr>
+    </table>
+    <p class="note">
+      Three traps of a COM file are worth knowing before writing a contract: the
+      file offset and the address in memory are not the same number; a plain
+      8086 has no near conditional jump, because the two byte opcode
+      <code>0F</code> is <code>POP CS</code>; and it has no double word form
+      either.
+    </p>
+  </section>
+
+  <section>
+    <h2>The bridge</h2>
+    <p>
+      A value never moves on the word of a relayer. The relayer takes the
+      finalized block of the opposite chain, the committee signs the message
+      and the anchor, the anchor has to be buried under the finality depth,
+      and only then is the value released. The owner of the bridge and the
+      publisher of the manifest are a multisig, so no single key decides which
+      image the network runs or which committee guards the funds.
+    </p>
+    <table>
+      <tr><th>Parameter</th><th>Value</th></tr>
+      <tr><td>Chain pair</td><td><code>56</code> (BNB Smart Chain) to <code>8086</code> (BCOS)</td></tr>
+      <tr><td>Threshold</td><td>Two of three validator signatures</td></tr>
+      <tr><td>Finality</td><td>15 blocks</td></tr>
+      <tr><td>Asset</td><td>The native asset on both sides</td></tr>
+      <tr><td>Owner</td><td><code>0x5A44f92e65f7a3bC9F14261d755249D29E9A544D</code>, two of three</td></tr>
+    </table>
+  </section>
+
+  <footer>
+    <p>
+      BCOS is MIT licensed. The repository holds the emulator, the node, the
+      worker, the contracts, the DOS programs and the documentation.
+      <a href="https://github.com/sementsul/BCOS">github.com/sementsul/BCOS</a>
+    </p>
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RPC endpoints — BCOS</title>
+<meta name="description" content="Public RPC endpoints of chain 8086 and of the settlement chain.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <nav class="wrap">
+    <a class="brand" href="index.html">BCOS<span>·8086</span></a>
+    <a href="index.html">Overview</a>
+    <a href="rpc.html" class="active">RPC endpoints</a>
+    <a href="https://github.com/sementsul/BCOS">Repository</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="hero">
+    <span class="badge">endpoints · chain 8086 · BNB Smart Chain</span>
+    <h1>Where to reach the network.</h1>
+    <p class="lead">
+      The logical chain 8086 is served over an Ethereum shaped RPC. Its state
+      is derived from the transactions that BNB Smart Chain carries, so the
+      settlement chain is reachable on its own endpoints as well.
+    </p>
+  </div>
+
+  <section>
+    <h2>The logical chain</h2>
+    <table>
+      <tr><th>Network</th><th>Chain ID</th><th>Endpoint</th><th>Notes</th></tr>
+      <tr>
+        <td>BCOS</td>
+        <td><code>0x1f96</code> (8086)</td>
+        <td><code>https://8086.sementsulms.workers.dev</code></td>
+        <td>Read and write. The state is derived from the settlement chain.</td>
+      </tr>
+    </table>
+    <p class="note">
+      Add a row to the table above for every endpoint that serves chain 8086.
+      Keep the addresses of the settlement chain in the table below.
+    </p>
+  </section>
+
+  <section>
+    <h2>The settlement chain</h2>
+    <p>
+      BNB Smart Chain carries the transactions of the logical chain and the
+      contracts of the network: the inbox, the manifest and the bridge.
+    </p>
+    <table>
+      <tr><th>Network</th><th>Chain ID</th><th>Endpoint</th><th>Notes</th></tr>
+      <tr>
+        <td>BNB Smart Chain</td>
+        <td><code>0x38</code> (56)</td>
+        <td><code>https://bsc-dataseed.binance.org</code></td>
+        <td>The mainnet of the settlement chain.</td>
+      </tr>
+      <tr>
+        <td>BNB Smart Chain Testnet</td>
+        <td><code>0x61</code> (97)</td>
+        <td><code>https://data-seed-prebsc-1-s1.bnbchain.org:8545</code></td>
+        <td>The rehearsal network.</td>
+      </tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Adding an endpoint</h2>
+    <p>
+      Endpoints are listed in this file. One row, one address, and the note
+      that says what the endpoint is for:
+    </p>
+    <code class="block">&lt;tr&gt;
+  &lt;td&gt;BCOS&lt;/td&gt;
+  &lt;td&gt;&lt;code&gt;0x1f96&lt;/code&gt; (8086)&lt;/td&gt;
+  &lt;td&gt;&lt;code&gt;https://your-endpoint.example&lt;/code&gt;&lt;/td&gt;
+  &lt;td&gt;What it serves.&lt;/td&gt;
+&lt;/tr&gt;</code>
+    <p>
+      The same list is kept in <code>docs/launch-parameters.md</code> in the
+      repository, next to the addresses of the contracts, so that an operator
+      finds both in one place.
+    </p>
+  </section>
+
+  <section>
+    <h2>How a wallet connects</h2>
+    <p>
+      A wallet adds the network by hand. The chain ID is
+      <code>0x1f96</code>, the endpoint is the address of the logical chain,
+      and the currency is the native asset of the settlement chain. A
+      transaction that a wallet signs is carried by BNB Smart Chain, and the
+      result shows up on chain 8086 once the indexer has derived it.
+    </p>
+    <table>
+      <tr><th>Field</th><th>Value</th></tr>
+      <tr><td>Network name</td><td><code>BCOS</code></td></tr>
+      <tr><td>Chain ID</td><td><code>0x1f96</code> (8086)</td></tr>
+      <tr><td>RPC URL</td><td><code>https://8086.sementsulms.workers.dev</code></td></tr>
+      <tr><td>Currency</td><td>The native asset of BNB Smart Chain</td></tr>
+      <tr><td>Block explorer</td><td><a href="https://bscscan.com">BscScan</a>, for the settlement chain</td></tr>
+    </table>
+  </section>
+
+  <footer>
+    <p>
+      BCOS is MIT licensed.
+      <a href="https://github.com/sementsul/BCOS">github.com/sementsul/BCOS</a>
+    </p>
+  </footer>
+</div>
+</body>
+</html>
