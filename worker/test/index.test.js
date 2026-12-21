@@ -44,6 +44,38 @@ async function rpc(env, request) {
   }), env);
 }
 
+test("Worker reports the logical chain ID and forwards settlement calls", async () => {
+  const env = { ...createEnv(), BCOS_LOGICAL_CHAIN_ID: "8086", BSC_RPC_URL: "https://bsc-rpc.example/" };
+
+  const chainId = await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] })).json();
+  assert.equal(chainId.result, "0x1f96");
+
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const result = await (await rpc(env, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "eth_call",
+      params: [{ to: "0x" + "22".repeat(20), data: "0x1234" }, "latest"],
+    })).json();
+    assert.equal(result.result, "0x");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://bsc-rpc.example/");
+    assert.equal(calls[0].body.method, "eth_call");
+    assert.equal(calls[0].body.params[0].to, "0x" + "22".repeat(20));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Worker serves read-only Ethereum account methods from D1", async () => {
   const address = "0x1111111111111111111111111111111111111111";
   const slot = `0x${"0".repeat(63)}1`;

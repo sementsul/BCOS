@@ -26,6 +26,20 @@ const CACHEABLE_METHODS = new Set([
   "eth_getStorageAt",
   "eth_getTransactionCount",
 ]);
+/**
+ * Methods that describe the settlement chain. The logical chain is derived
+ * from the settlement chain, so the contracts that hold the inbox, the
+ * manifest and the bridge live there, and a wallet that talks to the worker
+ * has to be able to read and estimate them.
+ */
+const SETTLEMENT_METHODS = new Set([
+  "eth_call",
+  "eth_estimateGas",
+  "eth_gasPrice",
+  "eth_maxPriorityFeePerGas",
+  "eth_feeHistory",
+  "eth_getLogs",
+]);
 const ISOLATE_CACHE_TTL_MS = 2_000;
 const CACHE_API_TTL_SECONDS = 3;
 
@@ -256,9 +270,62 @@ async function processRequest(value: unknown, env: Env): Promise<JsonRpcResponse
   }
 }
 
+/**
+ * Forwards a call to the settlement chain, trying the configured endpoints in
+ * order so that one throttled node does not take the worker down.
+ */
+async function forwardToSettlement(request: JsonRpcRequest, env: Env): Promise<unknown> {
+  const urls = [
+    env.BSC_RPC_URL,
+    ...(env.BSC_RPC_FALLBACK_URLS?.split(",") ?? []),
+  ]
+    .map((value) => value?.trim())
+    .filter((value): value is string => value !== undefined && value !== "");
+  if (urls.length === 0) {
+    throw new RpcFailure(-32603, "No settlement RPC endpoint is configured.");
+  }
+  let lastError: unknown;
+  for (const url of urls) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: JSON_RPC_VERSION,
+          id: request.id ?? 1,
+          method: request.method,
+          params: request.params ?? [],
+        }),
+      });
+      const payload = (await response.json()) as {
+        result?: unknown;
+        error?: { code?: number; message?: string };
+      };
+      if (payload.error !== undefined) {
+        throw new RpcFailure(
+          payload.error.code ?? -32603,
+          payload.error.message ?? "The settlement chain refused the call.",
+        );
+      }
+      return payload.result ?? null;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new RpcFailure(-32603, "Settlement RPC failed.");
+}
+
 async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   if (request.method === "web3_clientVersion") {
     return "bcos-worker-rpc/0.1.0-emulator-subset";
+  }
+  if (request.method === "eth_chainId") {
+    // The worker serves the logical chain, not the settlement chain.
+    const logicalChainId = env.BCOS_LOGICAL_CHAIN_ID ?? "8086";
+    return toHexQuantity(BigInt(logicalChainId));
+  }
+  if (SETTLEMENT_METHODS.has(request.method)) {
+    return forwardToSettlement(request, env);
   }
   if (request.method === "eth_blockNumber") {
     const meta = await env.DB.prepare(
