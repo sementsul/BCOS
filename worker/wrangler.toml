@@ -8,10 +8,10 @@ BCOS_LOGICAL_CHAIN_ID = "8086"
 DOS_INBOX_ADDRESS = "0x7678891dabd35E3ce41814702DA2AcFF49accF8C"
 BSC_START_BLOCK = "140722000"
 BSC_CONFIRMATIONS = "15"
-BSC_MAX_BLOCKS_PER_SYNC = "100"
+BSC_MAX_BLOCKS_PER_SYNC = "25"
 # Comma-separated fallback BSC RPC endpoints; the indexer rotates to the next
 # endpoint when the previous one fails.
-BSC_RPC_FALLBACK_URLS = "https://bsc-dataseed1.defibit.io,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed2.binance.org"
+BSC_RPC_FALLBACK_URLS = "https://bsc.blockrazor.xyz,https://bsc.publicnode.com,https://bsc-dataseed1.defibit.io"
 
 [[d1_databases]]
 binding = "DB"
