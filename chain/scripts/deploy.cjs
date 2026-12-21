@@ -46,7 +46,10 @@ async function main() {
     owner: process.env.BRIDGE_OWNER,
     validators,
     threshold: Number(process.env.BRIDGE_THRESHOLD ?? validators.length),
-    localChainId: Number(process.env.BRIDGE_LOCAL_CHAIN_ID ?? expectedChainId),
+    // The local chain ID is the chain the contract is deployed on. It is
+    // taken from the network itself, so that a bridge can never claim a
+    // chain it does not live on.
+    localChainId: Number(actualNetwork.chainId),
     remoteChainId: Number(process.env.BRIDGE_REMOTE_CHAIN_ID ?? 8086),
     localToken: process.env.BRIDGE_LOCAL_TOKEN,
     remoteToken: process.env.BRIDGE_REMOTE_TOKEN,

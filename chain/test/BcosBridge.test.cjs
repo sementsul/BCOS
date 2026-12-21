@@ -15,7 +15,11 @@ const VALIDATOR_KEYS = [
 const VALIDATOR_ADDRESSES = VALIDATOR_KEYS.map((key) => new ethers.Wallet(key).address);
 const OUTSIDER_KEY = "0x0123456789012345678901234567890123456789012345678901234567890123";
 
-const BSC_CHAIN_ID = 97;
+// The bridge names the chain it is deployed on, so the tests use the chain
+// they run on.
+async function localChainId() {
+  return (await ethers.provider.getNetwork()).chainId;
+}
 const BASE_CHAIN_ID = 8453;
 const RECIPIENT = "0x3333333333333333333333333333333333333333";
 const FINALITY_CONFIRMATIONS = 5;
@@ -33,7 +37,7 @@ async function deployBridge(token, overrides = {}) {
     overrides.owner ?? (await ethers.getSigners())[0].address,
     overrides.validators ?? VALIDATOR_ADDRESSES,
     overrides.threshold ?? 2,
-    overrides.localChainId ?? BSC_CHAIN_ID,
+    overrides.localChainId ?? await localChainId(),
     overrides.remoteChainId ?? BASE_CHAIN_ID,
     overrides.localToken ?? (await token.getAddress()),
     overrides.remoteToken ?? "0x2222222222222222222222222222222222222222",
@@ -62,7 +66,7 @@ async function anchorCheckpoint(bridge, sourceChainId, sourceBlockHash, count = 
       ["bytes32", "uint64", "uint64", "uint64", "bytes32", "string"],
       [
         await bridge.MESSAGE_DOMAIN(),
-        BSC_CHAIN_ID,
+        await localChainId(),
         BASE_CHAIN_ID,
         sourceChainId,
         sourceBlockHash,
@@ -95,16 +99,16 @@ describe("BcosBridge", function () {
     const factory = await ethers.getContractFactory("BcosBridge");
     const token = await deployToken();
     await expect(
-      factory.deploy(OWNER, [], 1, BSC_CHAIN_ID, BASE_CHAIN_ID, await token.getAddress(), RECIPIENT, 1),
+      factory.deploy(OWNER, [], 1, await localChainId(), BASE_CHAIN_ID, await token.getAddress(), RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidValidator");
     await expect(
-      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 0, BSC_CHAIN_ID, BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
+      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 0, await localChainId(), BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidThreshold");
     await expect(
-      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 4, BSC_CHAIN_ID, BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
+      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 4, await localChainId(), BASE_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidThreshold");
     await expect(
-      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 1, BSC_CHAIN_ID, BSC_CHAIN_ID, RECIPIENT, RECIPIENT, 1),
+      factory.deploy(OWNER, VALIDATOR_ADDRESSES, 1, await localChainId(), await localChainId(), RECIPIENT, RECIPIENT, 1),
     ).to.be.revertedWithCustomError(factory, "InvalidChainPair");
   });
 
@@ -166,7 +170,7 @@ describe("BcosBridge", function () {
       OWNER,
       VALIDATOR_ADDRESSES,
       2,
-      BSC_CHAIN_ID,
+      await localChainId(),
       BASE_CHAIN_ID,
       ethers.ZeroAddress,
       ethers.ZeroAddress,
@@ -212,6 +216,23 @@ describe("BcosBridge", function () {
     expect(block).to.not.equal(undefined);
   });
 
+  it("refuses to live on a chain that is not the one it names", async function () {
+    const factory = await ethers.getContractFactory("BcosBridge");
+    const network = await ethers.provider.getNetwork();
+    await expect(
+      factory.deploy(
+        OWNER,
+        VALIDATOR_ADDRESSES,
+        1,
+        network.chainId + 1n,
+        BASE_CHAIN_ID,
+        RECIPIENT,
+        RECIPIENT,
+        1,
+      ),
+    ).to.be.revertedWithCustomError(factory, "InvalidChainPair");
+  });
+
   it("rejects a duplicate validator", async function () {
     const factory = await ethers.getContractFactory("BcosBridge");
     await expect(
@@ -219,7 +240,7 @@ describe("BcosBridge", function () {
         OWNER,
         [VALIDATOR_ADDRESSES[0], VALIDATOR_ADDRESSES[0]],
         1,
-        BSC_CHAIN_ID,
+        await localChainId(),
         BASE_CHAIN_ID,
         RECIPIENT,
         RECIPIENT,
@@ -231,7 +252,7 @@ describe("BcosBridge", function () {
   it("exposes the chain pair, validator set and threshold", async function () {
     const token = await deployToken();
     const bridge = await deployBridge(token);
-    expect(await bridge.localChainId()).to.equal(BigInt(BSC_CHAIN_ID));
+    expect(await bridge.localChainId()).to.equal(BigInt(await localChainId()));
     expect(await bridge.remoteChainId()).to.equal(BigInt(BASE_CHAIN_ID));
     expect(await bridge.threshold()).to.equal(2n);
     expect(await bridge.validatorsCount()).to.equal(3n);
@@ -251,7 +272,7 @@ describe("BcosBridge", function () {
 
     await expect(bridge.connect(user).deposit(RECIPIENT, amount))
       .to.emit(bridge, "Deposited")
-      .withArgs(BigInt(BSC_CHAIN_ID), 0n, RECIPIENT, await bridge.remoteToken(), amount, ethers.ZeroHash, 0);
+      .withArgs(BigInt(await localChainId()), 0n, RECIPIENT, await bridge.remoteToken(), amount, ethers.ZeroHash, 0);
     expect(await token.balanceOf(await bridge.getAddress())).to.equal(amount);
     expect(await bridge.outboundNonce()).to.equal(1n);
   });
@@ -271,7 +292,7 @@ describe("BcosBridge", function () {
     const anchorDigest = ethers.keccak256(
       ethers.AbiCoder.defaultAbiCoder().encode(
         ["bytes32", "uint64", "uint64", "uint64", "bytes32", "string"],
-        [await bridge.MESSAGE_DOMAIN(), BSC_CHAIN_ID, BASE_CHAIN_ID, BASE_CHAIN_ID, blockHash, "checkpoint"],
+        [await bridge.MESSAGE_DOMAIN(), await localChainId(), BASE_CHAIN_ID, BASE_CHAIN_ID, blockHash, "checkpoint"],
       ),
     );
     await expect(

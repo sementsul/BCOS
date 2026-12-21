@@ -143,6 +143,10 @@ contract BcosBridge {
         if (localChainId_ == 0 || remoteChainId_ == 0 || localChainId_ == remoteChainId_) {
             revert InvalidChainPair();
         }
+        // The bridge names the chain it lives on. It may not claim a chain
+        // that is not the one it was deployed to, otherwise a relayer would
+        // anchor a block of the wrong network.
+        if (uint64(block.chainid) != localChainId_) revert InvalidChainPair();
         for (uint256 index = 0; index < validators_.length; index += 1) {
             address validator = validators_[index];
             if (validator == address(0)) revert InvalidValidator();

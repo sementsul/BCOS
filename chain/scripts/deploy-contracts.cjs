@@ -10,7 +10,7 @@ async function deployContracts(options = {}) {
   const validators = (options.validators ?? [])
     .map((value) => ethers.getAddress(String(value).toLowerCase()));
   const threshold = Number(options.threshold ?? validators.length);
-  const localChainId = Number(options.localChainId ?? 97);
+  const localChainId = Number(options.localChainId ?? 56);
   const remoteChainId = Number(options.remoteChainId ?? 8086);
   const finality = Number(options.finalityConfirmations ?? 15);
 

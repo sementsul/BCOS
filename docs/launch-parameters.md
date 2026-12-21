@@ -13,7 +13,7 @@ testnet deployment is a rehearsal, not a production deployment.
 | `NetworkManifest` | `0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5` |
 | Multisig (Safe) | `0x5A44f92e65f7a3bC9F14261d755249D29E9A544D`, "BCOS Governor", 2 of 3 |
 | Manifest publisher | the multisig, since block `0x47cd8a23` |
-| `BcosBridge` | `0x1bbF59E89789f98f6Da3998AB93C59e97E2cDfc6` |
+| `BcosBridge` | `0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE` |
 
 The bridge on the mainnet is owned by the multisig, moves the native asset on
 both sides and keeps the committee at two of three with fifteen blocks of
