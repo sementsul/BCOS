@@ -43,6 +43,7 @@ async function main() {
   const deployed = await deployContracts({
     skipInbox: bridgeOnly,
     skipManifest: bridgeOnly,
+    owner: process.env.BRIDGE_OWNER,
     validators,
     threshold: Number(process.env.BRIDGE_THRESHOLD ?? validators.length),
     localChainId: Number(process.env.BRIDGE_LOCAL_CHAIN_ID ?? expectedChainId),

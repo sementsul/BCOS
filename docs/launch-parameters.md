@@ -11,8 +11,37 @@ testnet deployment is a rehearsal, not a production deployment.
 | Deployer | `0x679cbB58c3F041CA323162e843aaB56077446F67` |
 | `DosInbox` | `0x7678891dabd35E3ce41814702DA2AcFF49accF8C` |
 | `NetworkManifest` | `0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5` |
-| `BcosBridge` | `0x91217bB800429A5cC5B88eaD8Cdc5Dc1F25F5cE5` |
-| Bridge local token | `0x9e0945719524D23394D93E8b1f3C356896b2E47A` (mock token, see below) |
+| Multisig (Safe) | `0x5A44f92e65f7a3bC9F14261d755249D29E9A544D`, "BCOS Governor", 2 of 3 |
+| Manifest publisher | the multisig, since block `0x47cd8a23` |
+| `BcosBridge` | `0x1bbF59E89789f98f6Da3998AB93C59e97E2cDfc6` |
+
+The bridge on the mainnet is owned by the multisig, moves the native asset on
+both sides and keeps the committee at two of three with fifteen blocks of
+finality:
+
+| | |
+|---|---|
+| owner | `0x5A44f92e65f7a3bC9F14261d755249D29E9A544D` (the multisig) |
+| threshold | 2 of 3 validators |
+| local token | the native asset, `0x0000000000000000000000000000000000000000` |
+| remote token | the native asset of the logical chain, `0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE` |
+| finality confirmations | 15 |
+| chain pair | 97 (BSC) to 8086 (BCOS) |
+
+The multisig signers are the owner account in the browser
+(`0xab3F991ee690ea79A3CD6C9b8bF19e51C494c559`), the deployer key
+(`0x679cbB58c3F041CA323162e843aaB56077446F67`) and one committee key
+(`0x30CAbD6566e12c1a4d00b65661aEd3a570302A65`). Any two of them can act, and
+no single key can.
+
+The manifest that was published on the mainnet is the older contract with a
+single step publisher handover, so the role moved to the multisig at once. A
+manifest published later keeps the two step handover, where the new publisher
+has to accept.
+
+The earlier bridge `0x91217bB800429A5cC5B88eaD8Cdc5Dc1F25F5cE5` belongs to the
+first deployment. It has no owner and only moves tokens, it never received
+funds, and it is left in place as it is.
 
 | Manifest | Value |
 |---|---|
@@ -32,11 +61,10 @@ in the project emulator and prints `Microsoft(R) MS-DOS(R) Version 4.00`.
 The gas for the whole publication was about 0.0015 BNB at the 0.05 gwei floor
 of the chain, and roughly 0.03 BNB at 1 gwei.
 
-The bridge on the mainnet currently holds a mock token, because the asset of
-the logical chain is the native asset and the bridge contract only moves
-ERC-20 tokens. The final asset model has to be settled before the bridge is
-used with value: bridging the native asset means the contract has to learn to
-move it.
+The bridge on the mainnet moves the native asset on both sides, because the
+logical chain mirrors the native asset of the settlement chain. The first
+deployment of the bridge is the one that still holds a mock token; the second
+one is the one that carries value.
 
 ## BSC testnet (chain ID 97)
 

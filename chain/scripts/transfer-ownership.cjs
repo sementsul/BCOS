@@ -19,12 +19,19 @@ const { ethers, network } = require("hardhat");
  *     --manifest 0x... --bridge 0x... --new-owner 0x<multisig>
  */
 function parseArgs(argv) {
-  const options = {};
+  // Hardhat 2 does not forward extra arguments to the script, so the
+  // parameters arrive through the environment.
+  const options = {
+    manifest: process.env.DOS_MANIFEST_ADDRESS,
+    bridge: process.env.DOS_BRIDGE_ADDRESS,
+    newOwner: process.env.DOS_NEW_OWNER,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--manifest") options.manifest = argv[++index];
     else if (arg === "--bridge") options.bridge = argv[++index];
     else if (arg === "--new-owner") options.newOwner = argv[++index];
+    else if (arg === "--network") options.network = argv[++index];
     else throw new Error(`Unknown option: ${arg}`);
   }
   if (!options.newOwner || !ethers.isAddress(options.newOwner)) {
@@ -49,12 +56,22 @@ async function main() {
     } else {
       const offer = await manifest.setPublisher(options.newOwner);
       await offer.wait();
-      const pending = await manifest.pendingPublisher();
+      // The manifest that was deployed before the two step handover only
+      // changes the publisher in one step, so the pending role may not exist.
+      let pending = options.newOwner;
+      try {
+        pending = await manifest.pendingPublisher();
+      } catch {
+        pending = options.newOwner;
+      }
       report.manifest = {
         previousPublisher: current,
         pendingPublisher: pending,
+        publisher: await manifest.publisher(),
         transaction: offer.hash,
-        note: "The new publisher still has to accept with acceptPublisher().",
+        note: pending.toLowerCase() === options.newOwner.toLowerCase()
+          ? "The publisher role moved in one step, the older manifest takes it over at once."
+          : "The new publisher still has to accept with acceptPublisher().",
       };
     }
   }
