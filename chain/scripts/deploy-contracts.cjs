@@ -22,11 +22,21 @@ async function deployContracts(options = {}) {
   }
   const publisher = await signer.getAddress();
 
-  const inbox = await ethers.deployContract("DosInbox", [], signer);
-  await inbox.waitForDeployment();
+  // An existing inbox can be reused, which keeps the published chunks and
+  // avoids paying for a second publication of the same artifact.
+  let inboxAddress = options.reuseInbox;
+  if (inboxAddress === undefined && options.skipInbox !== true) {
+    const inbox = await ethers.deployContract("DosInbox", [], signer);
+    await inbox.waitForDeployment();
+    inboxAddress = await inbox.getAddress();
+  }
 
-  const manifest = await ethers.deployContract("NetworkManifest", [publisher], signer);
-  await manifest.waitForDeployment();
+  let manifestAddress = options.reuseManifest;
+  if (manifestAddress === undefined && options.skipManifest !== true) {
+    const manifest = await ethers.deployContract("NetworkManifest", [publisher], signer);
+    await manifest.waitForDeployment();
+    manifestAddress = await manifest.getAddress();
+  }
 
   let bridge = null;
   let bridgeToken = null;
@@ -61,8 +71,8 @@ async function deployContracts(options = {}) {
   }
 
   return {
-    inbox: await inbox.getAddress(),
-    manifest: await manifest.getAddress(),
+    inbox: inboxAddress,
+    manifest: manifestAddress,
     bridge: bridge === null ? null : await bridge.getAddress(),
     bridgeToken,
   };

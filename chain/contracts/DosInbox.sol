@@ -20,6 +20,16 @@ contract DosInbox {
         bytes data
     );
 
+    /// @notice Number of distinct chunks published for an artifact.
+    /// @dev Kept on chain so that a node can check the publication with a
+    ///      single call instead of scanning the event log, which the public
+    ///      endpoints rate limit. A chunk that is published again is ignored,
+    ///      so the count and the log always agree.
+    mapping(bytes32 => uint32) public publishedChunks;
+
+    /// @notice Whether a specific chunk of an artifact is already published.
+    mapping(bytes32 => mapping(uint32 => bool)) public chunkPublished;
+
     event DosTransaction(
         bytes32 indexed logicalTransactionHash,
         address indexed sender,
@@ -50,6 +60,12 @@ contract DosInbox {
             data.length == 0 ||
             data.length > MAX_CHUNK_BYTES
         ) revert InvalidChunk();
+
+        if (chunkPublished[artifactId][chunkIndex]) {
+            return;
+        }
+        chunkPublished[artifactId][chunkIndex] = true;
+        publishedChunks[artifactId] += 1;
 
         emit ArtifactChunk(artifactId, artifactHash, chunkIndex, chunkCount, data);
     }

@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const { ethers, network } = require("hardhat");
+const { withRetry } = require("./rpc-retry.cjs");
 
 async function main() {
   const inboxAddress = process.env.DOS_INBOX_ADDRESS;
@@ -53,17 +54,73 @@ async function main() {
   console.log(`Artifact hash: ${artifactHash}`);
   console.log(`Bytes: ${file.length}; chunks: ${chunkCount}`);
 
+  // A publication is resumable: chunks that already reached the chain are not
+  // sent again, because the manifest counts the published chunks.
+  const published = new Set();
+  const onChain = Number(await inbox.publishedChunks(artifactId));
+  if (onChain > 0) {
+    for (let index = 0; index < chunkCount; index += 1) {
+      if (await inbox.chunkPublished(artifactId, index)) {
+        published.add(index);
+      }
+    }
+    if (published.size !== onChain) {
+      throw new Error(
+        `The chain reports ${onChain} published chunks, but ${published.size} could be located.`,
+      );
+    }
+  }
+  if (published.size > 0) {
+    console.log(`Resuming: ${published.size} chunks are already on chain.`);
+  }
+
+  // The BSC testnet enforces a minimum priority fee, and the default from the
+  // provider can sit below it, so the fees are set explicitly with a margin.
+  const floor = 150000000n;
+  let fees = {};
+  const refreshFees = async () => {
+    const feeData = await ethers.provider.getFeeData();
+    const tip = feeData.maxPriorityFeePerGas ?? 0n;
+    const maxFee = feeData.maxFeePerGas ?? 0n;
+    fees = {
+      maxPriorityFeePerGas: tip > floor ? tip : floor,
+      maxFeePerGas: maxFee > floor * 4n ? maxFee : floor * 4n,
+    };
+  };
+  await refreshFees();
+  console.log(
+    `Fees: priority ${ethers.formatUnits(fees.maxPriorityFeePerGas, 9)} gwei, ` +
+      `max ${ethers.formatUnits(fees.maxFeePerGas, 9)} gwei`,
+  );
+
   for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
+    if (published.has(chunkIndex)) {
+      console.log(`Chunk ${chunkIndex + 1}/${chunkCount}: already published, skipping.`);
+      continue;
+    }
     const start = chunkIndex * maxChunkBytes;
     const chunk = file.subarray(start, Math.min(start + maxChunkBytes, file.length));
-    const transaction = await inbox.publishArtifact(
-      artifactId,
-      artifactHash,
-      chunkIndex,
-      chunkCount,
-      chunk,
+    const transaction = await withRetry(
+      () => inbox.publishArtifact(
+        artifactId,
+        artifactHash,
+        chunkIndex,
+        chunkCount,
+        chunk,
+        fees,
+      ),
+      {
+        label: `chunk ${chunkIndex + 1}/${chunkCount}`,
+        onRetry: async (message) => {
+          if (/gas price below minimum|intrinsic gas too low|replacement fee/i.test(message)) {
+            await refreshFees();
+          }
+        },
+      },
     );
-    const receipt = await transaction.wait();
+    const receipt = await withRetry(() => transaction.wait(), {
+      label: `chunk ${chunkIndex + 1}/${chunkCount} receipt`,
+    });
     if (receipt === null || receipt.status !== 1) {
       throw new Error(`Artifact chunk ${chunkIndex} was not confirmed successfully.`);
     }

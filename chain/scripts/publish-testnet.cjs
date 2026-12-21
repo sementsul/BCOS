@@ -96,15 +96,25 @@ async function main() {
   }
 
   const validators = keys.validators.map((validator) => validator.address);
-  const deployed = await deployContracts({
-    signer: deployer,
-    validators,
-    threshold: Math.min(2, validators.length),
-    localChainId: 97,
-    remoteChainId: 8086,
-    localToken: "auto",
-    finalityConfirmations: 15,
-  });
+  let deployed;
+  const reuseInbox = process.env.DOS_INBOX_ADDRESS;
+  const reuseManifest = process.env.DOS_MANIFEST_ADDRESS;
+  if (reuseInbox && reuseManifest) {
+    // Resume an interrupted publication without deploying the contracts again.
+    deployed = { inbox: reuseInbox, manifest: reuseManifest, bridge: null, bridgeToken: null };
+    console.log(`Reusing DosInbox ${deployed.inbox} and NetworkManifest ${deployed.manifest}.`);
+  } else {
+    deployed = await deployContracts({
+      signer: deployer,
+      reuseInbox,
+      validators,
+      threshold: Math.min(2, validators.length),
+      localChainId: 97,
+      remoteChainId: 8086,
+      localToken: "auto",
+      finalityConfirmations: 15,
+    });
+  }
 
   const image = fs.readFileSync(options.artifact);
   const imageCommitment = ethers.keccak256(image);

@@ -68,6 +68,30 @@ contract NetworkManifest {
     mapping(uint64 => Artifact[]) private artifactsOf;
     mapping(uint64 => mapping(bytes32 => bool)) private artifactKnown;
 
+    /**
+     * @notice Returns a published manifest version.
+     * @dev The stored records are readable so that a node can learn which
+     *      artifacts belong to the network without scanning the event log,
+     *      which the public endpoints rate limit.
+     */
+    function manifestOf(uint64 version) external view returns (Manifest memory) {
+        Manifest storage stored = manifests[version];
+        if (stored.publishedAtBlock == 0) revert UnknownVersion();
+        return stored;
+    }
+
+    /// @notice Returns the artifacts of a published manifest version.
+    function artifactsFor(uint64 version) external view returns (Artifact[] memory) {
+        if (manifests[version].publishedAtBlock == 0) revert UnknownVersion();
+        return artifactsOf[version];
+    }
+
+    /// @notice Returns the licence notice of a published manifest version.
+    function licenseNoticeOf(uint64 version) external view returns (string memory) {
+        if (manifests[version].publishedAtBlock == 0) revert UnknownVersion();
+        return manifests[version].licenseNotice;
+    }
+
     constructor(address publisher_) {
         if (publisher_ == address(0)) revert InvalidPublisher();
         publisher = publisher_;

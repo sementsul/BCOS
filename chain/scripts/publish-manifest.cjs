@@ -2,6 +2,7 @@ const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const path = require("node:path");
 const { ethers, network } = require("hardhat");
+const { withRetry } = require("./rpc-retry.cjs");
 
 /**
  * Publishes the network manifest: the versioned list of artifacts, the DOS
@@ -126,16 +127,18 @@ async function main() {
   // A manifest must not commit to an artifact that was never published, or a
   // node would wait forever for chunks that do not exist.
   for (const artifact of resolved) {
-    const published = await inbox.queryFilter(
-      inbox.filters.ArtifactChunk(artifact.artifactId, artifact.artifactHash),
+    const published = Number(
+      await withRetry(() => inbox.publishedChunks(artifact.artifactId), {
+        label: `published chunk count for ${artifact.artifactId}`,
+      }),
     );
-    if (published.length !== artifact.chunkCount) {
+    if (published !== artifact.chunkCount) {
       throw new Error(
-        `Artifact ${artifact.artifactId} has ${published.length} published chunks on chain, ` +
+        `Artifact ${artifact.artifactId} has ${published} published chunks on chain, ` +
           `but the manifest declares ${artifact.chunkCount}.`,
       );
     }
-    console.log(`  on-chain chunks for ${artifact.artifactId}: ${published.length}`);
+    console.log(`  on-chain chunks for ${artifact.artifactId}: ${published}`);
   }
 
   console.log(`Network: ${network.name} (chain ID ${actualNetwork.chainId})`);
@@ -150,15 +153,18 @@ async function main() {
     );
   }
 
-  const transaction = await manifest.publishManifest(
-    version,
-    stateSchema,
-    vmVersion,
-    dosImageCommitment,
-    licenseNotice,
-    resolved,
+  const transaction = await withRetry(
+    () => manifest.publishManifest(
+      version,
+      stateSchema,
+      vmVersion,
+      dosImageCommitment,
+      licenseNotice,
+      resolved,
+    ),
+    { label: "publish manifest" },
   );
-  const receipt = await transaction.wait();
+  const receipt = await withRetry(() => transaction.wait(), { label: "manifest receipt" });
   if (receipt === null || receipt.status !== 1) {
     throw new Error("The manifest transaction was not confirmed successfully.");
   }

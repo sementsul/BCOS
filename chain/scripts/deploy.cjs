@@ -35,7 +35,13 @@ async function main() {
     .map((value) => value.trim())
     .filter((value) => value !== "");
 
+  // The inbox and the manifest can already be published, so the bridge can
+  // be deployed on its own.
+  const bridgeOnly = process.env.BRIDGE_ONLY === "1";
+
   const deployed = await deployContracts({
+    skipInbox: bridgeOnly,
+    skipManifest: bridgeOnly,
     validators,
     threshold: Number(process.env.BRIDGE_THRESHOLD ?? validators.length),
     localChainId: Number(process.env.BRIDGE_LOCAL_CHAIN_ID ?? expectedChainId),

@@ -1,11 +1,14 @@
 const { ethers, network } = require("hardhat");
+const { withRetry } = require("./rpc-retry.cjs");
 
 /**
- * Reads the published manifest back from the chain events and checks that the
+ * Reads the published manifest back from the chain and checks that the
  * published state matches what was published.
  *
  * The manifest keeps its records private, so the chain events are the
- * authoritative view of what a node would discover.
+ * authoritative view of what a node would discover. The artifact chunk count
+ * is read from the contract state rather than from the event log, because the
+ * public endpoints rate limit wide log queries.
  */
 async function main() {
   const manifestAddress = process.env.DOS_MANIFEST_ADDRESS;
@@ -23,37 +26,33 @@ async function main() {
   const inbox = await ethers.getContractAt("DosInbox", inboxAddress);
 
   const latestVersion = await manifest.latestVersion();
-  const publishedEvents = await manifest.queryFilter(
-    manifest.filters.ManifestPublished(latestVersion),
+
+  // The manifest is read through the contract getters, so that the check
+  // does not depend on a log query that the public endpoints rate limit.
+  const published = await withRetry(() => manifest.manifestOf(latestVersion), {
+    label: "manifest record",
+  });
+  const notice = await withRetry(() => manifest.licenseNoticeOf(latestVersion), {
+    label: "licence notice",
+  });
+  const artifactsOnChain = await withRetry(() => manifest.artifactsFor(latestVersion), {
+    label: "artifact list",
+  });
+
+  const artifactName = process.env.DOS_ARTIFACT_NAME ?? "msdos4";
+  const artifactVersion = process.env.DOS_ARTIFACT_VERSION ?? "4.0.0";
+  const artifactId = ethers.keccak256(
+    ethers.toUtf8Bytes(`${artifactName}@${artifactVersion}`),
   );
-  if (publishedEvents.length === 0) {
-    throw new Error(`No ManifestPublished event for version ${latestVersion}.`);
-  }
-  const published = publishedEvents[publishedEvents.length - 1].args;
-
-  const noticeEvents = await manifest.queryFilter(
-    manifest.filters.ManifestLicenseNotice(latestVersion),
+  const onChainChunks = Number(
+    await withRetry(() => inbox.publishedChunks(artifactId), { label: "published chunk count" }),
   );
-  if (noticeEvents.length === 0) {
-    throw new Error(`No ManifestLicenseNotice event for version ${latestVersion}.`);
-  }
-  const notice = noticeEvents[noticeEvents.length - 1].args.licenseNotice;
 
-  const chunkFilter = inbox.filters.ArtifactChunk();
-  const chunkEvents = await inbox.queryFilter(chunkFilter);
-  const byArtifact = new Map();
-  for (const log of chunkEvents) {
-    const id = log.args.artifactId;
-    if (!byArtifact.has(id)) byArtifact.set(id, new Set());
-    byArtifact.get(id).add(Number(log.args.chunkIndex));
-  }
-
-  const artifactEntries = [...byArtifact.entries()].map(([artifactId, indices]) => ({
-    artifactId,
-    chunkCount: indices.size,
-    minIndex: Math.min(...indices),
-    maxIndex: Math.max(...indices),
-  }));
+  // The chunk indices have to be contiguous, so every index is checked.
+  const flags = await Promise.all(
+    Array.from({ length: onChainChunks }, (_, index) => inbox.chunkPublished(artifactId, index)),
+  );
+  const missing = flags.findIndex((flag) => !flag);
 
   const report = {
     network: network.name,
@@ -65,34 +64,38 @@ async function main() {
     stateSchema: published.stateSchema,
     vmVersion: published.vmVersion.toString(),
     dosImageCommitment: published.dosImageCommitment,
-    publishedArtifactCount: published.artifactCount.toString(),
+    publishedAtBlock: published.publishedAtBlock.toString(),
+    publishedArtifactCount: String(artifactsOnChain.length),
     licenseNoticeBytes: Buffer.byteLength(notice, "utf8"),
     licenseNoticeHead: notice.slice(0, 60),
     maxManifestBytes: (await manifest.MAX_MANIFEST_BYTES()).toString(),
-    artifacts: artifactEntries,
+    artifactId,
+    publishedChunks: onChainChunks,
+    firstMissingChunkIndex: missing,
+    manifestArtifacts: artifactsOnChain.map((artifact) => ({
+      artifactId: artifact.artifactId,
+      artifactHash: artifact.artifactHash,
+      chunkCount: artifact.chunkCount.toString(),
+      sizeBytes: artifact.sizeBytes.toString(),
+    })),
   };
 
   const problems = [];
+  if (expectedArtifactHash && artifactsOnChain.length > 0 &&
+      artifactsOnChain[0].artifactHash.toLowerCase() !== expectedArtifactHash.toLowerCase()) {
+    problems.push("The manifest holds a different artifact hash.");
+  }
+  if (artifactsOnChain.length === 0) {
+    problems.push("The manifest lists no artifacts.");
+  }
   if (expectedCommitment && published.dosImageCommitment.toLowerCase() !== expectedCommitment.toLowerCase()) {
     problems.push("The published image commitment does not match the image.");
   }
-  if (expectedArtifactHash && artifactEntries.length > 0) {
-    const hashes = chunkEvents
-      .filter((log) => log.args.artifactId === artifactEntries[0].artifactId)
-      .map((log) => log.args.artifactHash);
-    if (!hashes.every((hash) => hash.toLowerCase() === expectedArtifactHash.toLowerCase())) {
-      problems.push("The chunk events carry a different artifact hash.");
-    }
+  if (expectedChunkCount > 0 && onChainChunks !== expectedChunkCount) {
+    problems.push(`The chain holds ${onChainChunks} chunks, expected ${expectedChunkCount}.`);
   }
-  if (expectedChunkCount > 0 && artifactEntries.length > 0 &&
-      artifactEntries[0].chunkCount !== expectedChunkCount) {
-    problems.push(`The chain holds ${artifactEntries[0].chunkCount} distinct chunks, expected ${expectedChunkCount}.`);
-  }
-  if (expectedChunkCount > 0 && artifactEntries.length > 0) {
-    const { minIndex, maxIndex } = artifactEntries[0];
-    if (minIndex !== 0 || maxIndex !== expectedChunkCount - 1) {
-      problems.push(`The chunk indices run from ${minIndex} to ${maxIndex}, expected 0 to ${expectedChunkCount - 1}.`);
-    }
+  if (onChainChunks > 0 && missing !== -1) {
+    problems.push(`Chunk index ${missing} is missing, the chunks are not contiguous.`);
   }
   if (expectedNoticeLength > 0 && Buffer.byteLength(notice, "utf8") !== expectedNoticeLength) {
     problems.push("The published license notice has an unexpected length.");
