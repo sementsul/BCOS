@@ -62,6 +62,33 @@ function encodeConstructor(name, extra) {
   throw new Error(`Unknown contract: ${name}`);
 }
 
+/**
+ * Builds the standard JSON input of the compilation.
+ *
+ * The flat source gives a different metadata hash than the deployed bytecode,
+ * so the explorer cannot match it. The standard input keeps the original file
+ * names and the settings of the build, which reproduces the same bytecode.
+ */
+function standardJsonInput(names) {
+  const sources = {};
+  for (const name of names) {
+    sources[`contracts/${name}.sol`] = { content: flatten(name) };
+  }
+  return JSON.stringify({
+    language: "Solidity",
+    sources,
+    settings: {
+      optimizer: { enabled: true, runs: 200 },
+      evmVersion: "default",
+      outputSelection: {
+        "*": {
+          "*": ["abi", "evm.bytecode.object", "evm.deployedBytecode.object", "metadata"],
+        },
+      },
+    },
+  });
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const apiKey = process.env.BSCSCAN_API_KEY;
@@ -78,8 +105,10 @@ async function main() {
       apikey: apiKey,
       module: "contract",
       action: "verifysourcecode",
-      codeformat: "solidity",
-      sourceCode: flatten(name),
+      codeformat: "solc-standard-json",
+      sourceCode: standardJsonInput(
+        ["BcosBridge", "DosInbox", "MockToken", "NetworkManifest"],
+      ),
       contractaddress: address,
       contractname: name,
       compilerversion: compilerVersion,
