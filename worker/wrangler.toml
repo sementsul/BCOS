@@ -1,4 +1,4 @@
-name = "bcos-worker-rpc"
+name = "8086"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
