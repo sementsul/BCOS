@@ -79,8 +79,15 @@ async function main() {
       "Launch it with: npx hardhat run scripts/publish-testnet.cjs --network " + options.network + " ...",
     );
   }
-  if (options.network === "bscTestnet" && actual.chainId !== 97n) {
-    throw new Error(`Expected BSC testnet chain ID 97, got ${actual.chainId}.`);
+  const expectedChainIds = { bscTestnet: 97n, bscMainnet: 56n, baseSepolia: 84532n, localhost: 31337n };
+  const expectedChainId = expectedChainIds[options.network];
+  if (expectedChainId === undefined) {
+    throw new Error(`Unknown target network: ${options.network}.`);
+  }
+  if (actual.chainId !== expectedChainId) {
+    throw new Error(
+      `Expected chain ID ${expectedChainId} on ${options.network}, got ${actual.chainId}.`,
+    );
   }
 
   const deployer = new ethers.Wallet(keys.deployer.privateKey, ethers.provider);
@@ -96,6 +103,9 @@ async function main() {
   }
 
   const validators = keys.validators.map((validator) => validator.address);
+  const localChainId = Number(process.env.DOS_TESTNET_LOCAL_CHAIN_ID ?? "97");
+  const remoteChainId = Number(process.env.DOS_TESTNET_REMOTE_CHAIN_ID ?? "8086");
+  const remoteToken = process.env.DOS_TESTNET_REMOTE_TOKEN;
   let deployed;
   const reuseInbox = process.env.DOS_INBOX_ADDRESS;
   const reuseManifest = process.env.DOS_MANIFEST_ADDRESS;
@@ -109,9 +119,10 @@ async function main() {
       reuseInbox,
       validators,
       threshold: Math.min(2, validators.length),
-      localChainId: 97,
-      remoteChainId: 8086,
+      localChainId,
+      remoteChainId,
       localToken: "auto",
+      remoteToken,
       finalityConfirmations: 15,
     });
   }

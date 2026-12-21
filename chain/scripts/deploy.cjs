@@ -9,6 +9,7 @@ async function main() {
   const expectedChainIds = {
     bscTestnet: 97n,
     bscMainnet: 56n,
+    baseSepolia: 84532n,
     hardhat: 31337n,
     localhost: 31337n,
   };
