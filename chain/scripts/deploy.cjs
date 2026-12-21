@@ -46,6 +46,7 @@ async function main() {
   await manifest.waitForDeployment();
 
   let bridge = null;
+  let bridgeToken = null;
   if (process.env.BRIDGE_VALIDATORS && process.env.BRIDGE_LOCAL_TOKEN) {
     const validators = process.env.BRIDGE_VALIDATORS.split(",")
       .map((value) => value.trim())
@@ -58,13 +59,21 @@ async function main() {
     const localChainId = Number(process.env.BRIDGE_LOCAL_CHAIN_ID ?? expectedChainId);
     const remoteChainId = Number(process.env.BRIDGE_REMOTE_CHAIN_ID ?? 8086);
     const finality = Number(process.env.BRIDGE_FINALITY_CONFIRMATIONS ?? 15);
+    const declaredToken = process.env.BRIDGE_LOCAL_TOKEN;
+    if (declaredToken === "auto") {
+      const token = await ethers.deployContract("MockToken");
+      await token.waitForDeployment();
+      bridgeToken = await token.getAddress();
+    } else {
+      bridgeToken = ethers.getAddress(declaredToken.toLowerCase());
+    }
     bridge = await ethers.deployContract("BcosBridge", [
       validators,
       threshold,
       localChainId,
       remoteChainId,
-      process.env.BRIDGE_LOCAL_TOKEN.toLowerCase(),
-      (process.env.BRIDGE_REMOTE_TOKEN ?? process.env.BRIDGE_LOCAL_TOKEN).toLowerCase(),
+      bridgeToken,
+      (process.env.BRIDGE_REMOTE_TOKEN ?? bridgeToken).toLowerCase(),
       finality,
     ]);
     await bridge.waitForDeployment();
@@ -75,6 +84,7 @@ async function main() {
   console.log(`NetworkManifest: ${await manifest.getAddress()}`);
   if (bridge !== null) {
     console.log(`BcosBridge: ${await bridge.getAddress()}`);
+    console.log(`Bridge local token: ${bridgeToken}`);
   } else {
     console.log("BcosBridge: not deployed (set BRIDGE_VALIDATORS and BRIDGE_LOCAL_TOKEN)");
   }

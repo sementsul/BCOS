@@ -37,11 +37,27 @@ cd chain
 npm ci
 $env:DEPLOYER_PRIVATE_KEY = "<testnet deployer key>"
 $env:BCOS_LOGICAL_CHAIN_ID = "8086"
+
+# The bridge is deployed only when the validator committee and the tokens are
+# known. Only public validator keys go on chain; the secret seed never does.
+$env:BRIDGE_VALIDATORS = "0x<validator1>,0x<validator2>,0x<validator3>"
+$env:BRIDGE_THRESHOLD = "2"
+$env:BRIDGE_LOCAL_TOKEN = "0x<local token address>"
+$env:BRIDGE_REMOTE_TOKEN = "0x<token address on chain 8086>"
+$env:BRIDGE_LOCAL_CHAIN_ID = "97"
+$env:BRIDGE_REMOTE_CHAIN_ID = "8086"
+$env:BRIDGE_FINALITY_CONFIRMATIONS = "15"
+
 npx hardhat run scripts/deploy.cjs --network bscTestnet
 ```
 
 The deploy script prints the addresses of `DosInbox`, `BcosBridge` and
 `NetworkManifest`. Save them; every later step needs them.
+
+`BRIDGE_LOCAL_TOKEN = "auto"` deploys a `MockToken` for local rehearsals; on
+testnet set the real token address, and set `BRIDGE_REMOTE_TOKEN` to the
+address of the same token on chain 8086. The two chains must not use the same
+chain ID, and the bridge refuses to deploy otherwise.
 
 Abort if the deployment reports a different chain ID than 97.
 
@@ -224,6 +240,21 @@ Expected for every endpoint: `eth_chainId` → `0x1f96`.
 Abort if any endpoint disagrees on the chain ID.
 
 ## 7. Test the bridge end to end on testnet
+
+### 7a. Rehearse the whole flow locally first
+
+```bash
+npx hardhat run scripts/e2e-bridge.cjs --network localhost
+```
+
+The rehearsal deploys the committee bridge, deposits, anchors a finalized
+source block with the threshold of signatures, mines the required depth, and
+releases the funds. It also proves the refusals, and it fails if any of them
+is accepted: an anchor with one signature, a release before the anchor is
+final, a release with one signature, a message for a foreign token, a message
+with the wrong inbound nonce, and a replay of a released message.
+
+### 7b. Then run it against the deployed bridge
 
 ```bash
 $env:BRIDGE_DESTINATION_RPC = "<destination chain RPC>"
