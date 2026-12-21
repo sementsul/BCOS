@@ -107,10 +107,78 @@ export default {
 };
 
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const pathname = new URL(request.url).pathname;
+  if (pathname === "/probe") {
+    if (request.method !== "POST") {
+      return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    }
+    // The endpoints of the settlement chain have to answer from the edge of
+    // the network, not only from a machine. A public endpoint may refuse the
+    // address of a data centre, and this path says which ones answer.
+    let candidates: string[] = [];
+    let method = "eth_chainId";
+    let params: unknown[] = [];
+    try {
+      const body = JSON.parse(await request.text());
+      if (isRecord(body) && Array.isArray(body.endpoints)) {
+        candidates = body.endpoints.filter((value): value is string => typeof value === "string");
+      }
+      if (isRecord(body) && typeof body.method === "string") {
+        method = body.method;
+        params = Array.isArray(body.params) ? body.params : [];
+      }
+    } catch {
+      candidates = [];
+    }
+    const results = [];
+    for (const candidate of candidates) {
+      if (typeof candidate !== "string") continue;
+      const started = Date.now();
+      try {
+        const response = await fetch(candidate, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        });
+        const payload = (await response.json()) as { result?: unknown; error?: { code?: number; message?: string } };
+        results.push({
+          endpoint: candidate,
+          ok: payload.error === undefined,
+          chainId: payload.result ?? null,
+          error: payload.error ? `${payload.error.code ?? "?"}: ${payload.error.message ?? ""}` : null,
+          ms: Date.now() - started,
+        });
+      } catch (error) {
+        results.push({
+          endpoint: candidate,
+          ok: false,
+          chainId: null,
+          error: error instanceof Error ? error.message : String(error),
+          ms: Date.now() - started,
+        });
+      }
+    }
+    return jsonResponse(200, { results });
+  }
+  if (pathname === "/sync") {
+    if (request.method !== "POST") {
+      return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    }
+    // The indexer also runs on the schedule. This path runs it on demand, so
+    // that an operator does not have to wait for the next tick.
+    try {
+      const result = await syncInboxEvents(env);
+      const stateResult = await deriveInboxState(env.DB, env.BCOS_LOGICAL_CHAIN_ID);
+      return jsonResponse(200, { sync: result, state: stateResult });
+    } catch (error) {
+      console.error("BSC inbox index failed.", error);
+      return jsonResponse(500, { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
   if (request.method !== "POST") {
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   }
-  if (new URL(request.url).pathname !== "/") {
+  if (pathname !== "/") {
     return new Response(null, { status: 404 });
   }
 

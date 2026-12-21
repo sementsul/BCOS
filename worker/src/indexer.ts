@@ -464,7 +464,9 @@ function createRpcClient(rpcUrls: string[], fetcher: typeof fetch) {
         }
         if (rpcResponse.error !== undefined) {
           const code = typeof rpcResponse.error.code === "number" ? rpcResponse.error.code : "unknown";
-          throw new Error(`BSC RPC returned error ${code}.`);
+          const message =
+            typeof rpcResponse.error.message === "string" ? rpcResponse.error.message : "no message";
+          throw new Error(`BSC RPC ${rpcUrl} returned error ${code}: ${message}`);
         }
         if (!Object.prototype.hasOwnProperty.call(rpcResponse, "result")) {
           throw new Error("BSC RPC response omitted its result.");
