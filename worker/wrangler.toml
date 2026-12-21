@@ -3,20 +3,20 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
 [vars]
-BSC_CHAIN_ID = "97"
+BSC_CHAIN_ID = "56"
 BCOS_LOGICAL_CHAIN_ID = "8086"
-DOS_INBOX_ADDRESS = ""
-BSC_START_BLOCK = ""
+DOS_INBOX_ADDRESS = "0x7678891dabd35E3ce41814702DA2AcFF49accF8C"
+BSC_START_BLOCK = "140699000"
 BSC_CONFIRMATIONS = "15"
 BSC_MAX_BLOCKS_PER_SYNC = "100"
 # Comma-separated fallback BSC RPC endpoints; the indexer rotates to the next
 # endpoint when the previous one fails.
-BSC_RPC_FALLBACK_URLS = ""
+BSC_RPC_FALLBACK_URLS = "https://bsc-dataseed1.defibit.io,https://bsc-dataseed1.ninicoin.io,https://bsc-dataseed2.binance.org"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "bcos-state"
-database_id = "00000000-0000-0000-0000-000000000001"
+database_id = "ed22dd61-57c4-4458-9c8b-c1378584d942"
 migrations_dir = "migrations"
 
 [triggers]
