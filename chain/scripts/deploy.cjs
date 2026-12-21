@@ -10,7 +10,7 @@ async function main() {
     bscTestnet: 97n,
     bscMainnet: 56n,
     baseSepolia: 84532n,
-    hardhat: 31337n,
+    hardhat: 8086n,
     localhost: 31337n,
   };
   const expectedChainId = expectedChainIds[network.name];

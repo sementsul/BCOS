@@ -45,6 +45,21 @@ in the project emulator and prints `Microsoft(R) MS-DOS(R) Version 4.00`.
 The secret keys live in a file outside the repository. Only the public
 validator addresses are on chain.
 
+## Bridge rehearsal between two chains
+
+The bridge was exercised in both directions between the BSC testnet and a
+local node that carries the BCOS chain ID 8086.
+
+| Direction | Source | Destination | Result |
+|---|---|---|---|
+| BSC to BCOS | BSC testnet block 149 809 055 | local 8086, anchor at block 139 | released 1000, recipient balance 1000 |
+| BCOS to BSC | local 8086 block 156 | BSC testnet, anchor at block 149 809 121 | released 1000, recipient balance 1000, bridge liquidity spent |
+
+Both runs used two of the three validator signatures, and the release waited
+for the anchor to be buried under the fifteen required blocks: on the local
+chain the blocks are mined on demand, on BSC testnet they arrive on their own.
+The validator keys only sign; a separate relayer key pays the gas.
+
 ## Before a production deployment
 
 - `remoteToken` is immutable and still points at the mock token on this

@@ -16,6 +16,12 @@ module.exports = {
     },
   },
   networks: {
+    // The built-in network carries the logical chain ID of BCOS, because that
+    // is the chain the DOS contracts and the bridge run on. Its accounts are
+    // the standard development ones; the deployed chain uses an external node.
+    hardhat: {
+      chainId: 8086,
+    },
     localhost: {
       url: "http://127.0.0.1:8545",
       chainId: 31337,
@@ -34,6 +40,13 @@ module.exports = {
     baseSepolia: {
       url: process.env.BASE_SEPOLIA_RPC_URL || "https://base-sepolia-rpc.publicnode.com",
       chainId: 84532,
+      accounts,
+    },
+    // The BCOS side of the bridge rehearsal: a local node that carries the
+    // logical chain ID 8086, which is the chain the DOS contracts run on.
+    bcosLocal: {
+      url: process.env.BCOS_LOCAL_RPC_URL || "http://127.0.0.1:8546",
+      chainId: 8086,
       accounts,
     },
   },

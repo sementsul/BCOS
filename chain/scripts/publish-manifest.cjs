@@ -48,7 +48,7 @@ async function main() {
   if (!/^0x[0-9a-fA-F]{64}$/.test(stateSchema) || !/^0x[0-9a-fA-F]{64}$/.test(dosImageCommitment)) {
     throw new Error("DOS_STATE_SCHEMA and DOS_IMAGE_COMMITMENT must be 32-byte hex values.");
   }
-  const isLocal = network.name === "hardhat" || network.name === "localhost";
+  const isLocal = ["hardhat", "localhost", "bcosLocal"].includes(network.name);
   if (isLocal && process.env.BCOS_ALLOW_LOCAL_DEPLOY !== "1") {
     throw new Error(
       "Manifest publication on a local network requires BCOS_ALLOW_LOCAL_DEPLOY=1.",

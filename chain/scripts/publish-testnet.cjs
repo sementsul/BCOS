@@ -79,7 +79,14 @@ async function main() {
       "Launch it with: npx hardhat run scripts/publish-testnet.cjs --network " + options.network + " ...",
     );
   }
-  const expectedChainIds = { bscTestnet: 97n, bscMainnet: 56n, baseSepolia: 84532n, localhost: 31337n };
+  const expectedChainIds = {
+    bscTestnet: 97n,
+    bscMainnet: 56n,
+    baseSepolia: 84532n,
+    hardhat: 8086n,
+    bcosLocal: 8086n,
+    localhost: 31337n,
+  };
   const expectedChainId = expectedChainIds[options.network];
   if (expectedChainId === undefined) {
     throw new Error(`Unknown target network: ${options.network}.`);
