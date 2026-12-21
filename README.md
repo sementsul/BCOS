@@ -93,3 +93,26 @@ Local MCP server for agents (`simulate_com_tx`, `diagnose_dos_image`):
 cd emulator8086
 '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node scripts/mcp-server.mjs
 ```
+
+## Writing a DOS contract
+
+The contracts of the logical chain are DOS .COM programs. Every one of
+them includes contracts/bridge-com/bcos.inc, which holds the fixed
+addresses of the system area and the macros for the calls, so that a
+contract never has to remember a register number or an offset:
+
+| Macro | What it does |
+|---|---|
+| BCOS_READ_CTX | reads the execution context into the system area |
+| BCOS_READ_CALLDATA buffer, limit | copies the calldata into a buffer, the length ends in AX |
+| BCOS_CHECK_LENGTH actual, expected | fails unless the length is the expected one |
+| BCOS_CHECK_VALUE | fails when the call carries no value |
+| BCOS_HASH input, length, output | writes the Keccak-256 hash of a string |
+| BCOS_EMIT_LOG topics, data, length | emits an event |
+| BCOS_REVERT | leaves the program |
+
+contracts/bridge-com/TEMPLATE.asm is the skeleton of a contract, and
+contracts/bridge-com/README.md describes the three traps of a COM file that
+every contract has to know: the file offset and the address are not the same
+number, a plain 8086 has no near conditional jump, and it has no double word
+form either.

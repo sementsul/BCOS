@@ -12,12 +12,14 @@ async function main() {
     baseSepolia: 84532n,
     hardhat: 8086n,
     localhost: 31337n,
+    bcosLocal: 8086n,
   };
   const expectedChainId = expectedChainIds[network.name];
   if (expectedChainId === undefined) {
     throw new Error(`Refusing deployment on unexpected network: ${network.name}`);
   }
-  const isLocal = network.name === "hardhat" || network.name === "localhost";
+  const isLocal =
+    network.name === "hardhat" || network.name === "localhost" || network.name === "bcosLocal";
   if (isLocal && process.env.BCOS_ALLOW_LOCAL_DEPLOY !== "1") {
     throw new Error(
       "Deployment on a local network requires BCOS_ALLOW_LOCAL_DEPLOY=1.",
