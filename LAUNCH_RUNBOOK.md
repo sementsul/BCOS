@@ -312,10 +312,51 @@ validator deployed on the contract.
 Expected: the recipient receives the tokens on the destination chain, and a
 replay of the same message is rejected.
 
+## 7c. Publish the RPC of the logical chain on Cloudflare Workers
+
+The worker is the read-only Ethereum compatible view of the logical chain. A
+wallet connects to it and sees chain 8086, while the transactions it signs are
+sent to the settlement chain, where the inbox, the manifest and the bridge
+live.
+
+```bash
+cd worker
+npx wrangler login                       # opens the browser
+npx wrangler d1 create bcos-state        # prints the database id
+```
+
+Put that id into `wrangler.toml` and set the variables for the settlement
+chain:
+
+```toml
+[vars]
+BSC_CHAIN_ID = "56"                      # 97 on BSC testnet
+BCOS_LOGICAL_CHAIN_ID = "8086"
+DOS_INBOX_ADDRESS = "<deployed DosInbox>"
+BSC_START_BLOCK = "<block of the first chunk>"
+BSC_CONFIRMATIONS = "15"
+```
+
+The settlement RPC endpoint is a secret, so it never lands in the repository:
+
+```bash
+npx wrangler secret put BSC_RPC_URL      # the endpoint to read the chain from
+npx wrangler secret put BSC_RPC_FALLBACK_URLS
+npx wrangler d1 migrations apply bcos-state
+npx wrangler deploy
+```
+
+The deployment prints the public URL of the worker. That URL is the RPC of
+chain 8086: add it to a wallet as a custom network with chain ID `0x1f96`
+(8086) and the currency set to the native asset of the settlement chain.
+
+The worker answers `eth_chainId` with 8086, serves the derived blocks,
+receipts, balances and storage of the logical chain, and forwards the calls
+that describe the settlement chain.
+
 ## 8. Only now: funding
 
 Before any real value is bridged:
-
 - Fund the **destination** side liquidity first. A bridge with deposits but
   no destination liquidity strands users.
 - Set per-asset and per-block limits. The contract has no rate limiting
