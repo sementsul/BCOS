@@ -19,6 +19,20 @@
           "name": "BCOS USDT",
           "deployBlock": 1
         }
+      },
+      "multicall": {
+        "address": "0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50",
+        "canonicalMulticall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+        "note": "CREATE-derived address of the BCOS MULTICALL.COM contract, deployed at deployer nonce 6. It is NOT the canonical Multicall3 address; use this address for chain 8086.",
+        "deployBlock": 7,
+        "artifact": "MULTICALL@1.0.0",
+        "artifactBlock": 140853893,
+        "logicalTransactionHash": "0x437631b1d0a6e1f55c64ad4083ba53e597def20adab7a44dc00c8eebd44eea57",
+        "limits": {
+          "maxCalls": 24,
+          "maxReturnBytes": 1024,
+          "maxCalldataBytes": 8192
+        }
       }
     }
   },
@@ -31,7 +45,8 @@
     "multisig": "0x5A44f92e65f7a3bC9F14261d755249D29E9A544D",
     "artifactBlocks": {
       "USDT.COM": 140818154,
-      "POOL.COM": 140818165
+      "POOL.COM": 140818165,
+      "MULTICALL.COM": 140853893
     }
   }
 }

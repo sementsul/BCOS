@@ -98,6 +98,50 @@ dex_failed_reserves:
         BCOS_REVERT
 not_reserves:
 
+        ; token0()
+        cmp ax,0xFE0D
+        jne not_token0
+        cmp dx,0x8116
+        jne not_token0
+        mov byte [ds:CALLDATA],13
+        BCOS_CALL_DEX CALLDATA, ANSWER
+        jc dex_failed_token0
+        ; the answer holds the two assets of the pair
+        BCOS_RETURN_DATA ANSWER+1, 32
+        BCOS_REVERT
+dex_failed_token0:
+        BCOS_REVERT
+not_token0:
+
+        ; token1()
+        cmp ax,0x12D2
+        jne not_token1
+        cmp dx,0xA720
+        jne not_token1
+        mov byte [ds:CALLDATA],13
+        BCOS_CALL_DEX CALLDATA, ANSWER
+        jc dex_failed_token1
+        ; the second word of the answer is the second asset
+        BCOS_RETURN_DATA ANSWER+33, 32
+        BCOS_REVERT
+dex_failed_token1:
+        BCOS_REVERT
+not_token1:
+
+        ; slot0()
+        cmp ax,0x5038
+        jne not_slot0
+        cmp dx,0xBDC7
+        jne not_slot0
+        mov byte [ds:CALLDATA],14
+        BCOS_CALL_DEX CALLDATA, ANSWER
+        jc dex_failed_slot0
+        BCOS_RETURN_DATA ANSWER+1, 32
+        BCOS_REVERT
+dex_failed_slot0:
+        BCOS_REVERT
+not_slot0:
+
         ; removeLiquidity(uint256)
         cmp ax,0x8F9C
         jne bcos_fail

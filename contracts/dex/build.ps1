@@ -10,6 +10,7 @@ Push-Location $PSScriptRoot
 try {
     & $fasm USDT.asm USDT.COM
     & $fasm POOL.asm POOL.COM
+    & $fasm MULTICALL.asm MULTICALL.COM
 } finally {
     Pop-Location
 }

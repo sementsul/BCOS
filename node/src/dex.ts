@@ -1,6 +1,12 @@
 import { keccak256Hex } from "./keccak.js";
 import { StateManager, StateTransaction, normalizeAddress } from "./state.js";
-import { getAmountOut, getLiquidityMinted, getAmountsForLiquidity } from "./dex-math.js";
+import {
+  AMM_FEE_DENOMINATOR,
+  AMM_FEE_NUMERATOR,
+  getAmountOut,
+  getLiquidityMinted,
+  getAmountsForLiquidity,
+} from "./dex-math.js";
 import type { DexRequest, DexResult, DexRuntime, EvmLog } from "./int60.js";
 
 export interface BcosDexLog {
@@ -87,7 +93,12 @@ export function createDexRuntime(dex: BcosDex): DexRuntime {
               amountOf(argument(1)),
               transaction,
             );
-            return { ok: true, result: balance, second: 0n, logs: [] };
+            return {
+              ok: true,
+              result: balance,
+              second: 0n,
+              logs: [transferLog(dex.usdtAddress, request.sender, addressOf(argument(0)), amountOf(argument(1)))],
+            };
           }
           case 9: {
             const allowance = dex.approveUsdt(
@@ -96,7 +107,12 @@ export function createDexRuntime(dex: BcosDex): DexRuntime {
               amountOf(argument(1)),
               transaction,
             );
-            return { ok: true, result: allowance, second: 0n, logs: [] };
+            return {
+              ok: true,
+              result: allowance,
+              second: 0n,
+              logs: [approvalLog(dex.usdtAddress, request.sender, addressOf(argument(0)), amountOf(argument(1)))],
+            };
           }
           case 10:
             return {
@@ -116,6 +132,18 @@ export function createDexRuntime(dex: BcosDex): DexRuntime {
           }
           case 12:
             return { ok: true, result: USDT_DECIMALS, second: 0n, logs: [] };
+          case 13: {
+            // The two assets of the pair, in the order of the pair.
+            const pair = dex.getPair(transaction);
+            return {
+              ok: true,
+              result: BigInt(pair.token0),
+              second: BigInt(pair.token1),
+              logs: [],
+            };
+          }
+          case 14:
+            return { ok: true, result: dex.getSlot0(transaction), second: 0n, logs: [] };
           default:
             return { ok: false, result: 0n, second: 0n, logs: [] };
         }
@@ -203,6 +231,30 @@ export class BcosDex {
 
   getReserves(transaction?: StateTransaction): { reserve0: bigint; reserve1: bigint } {
     return this.run(transaction, (tx) => this.getReservesInTransaction(tx));
+  }
+
+  /**
+   * The two assets of the pair, in the order of the pair.
+   */
+  getPair(transaction?: StateTransaction): { token0: bigint; token1: bigint } {
+    return this.run(transaction, (tx) => ({
+      token0: wordU256(tx.getStorage(this.poolAddress, token0Slot())),
+      token1: wordU256(tx.getStorage(this.poolAddress, token1Slot())),
+    }));
+  }
+
+  /**
+   * The first word of the pair, in the shape a bot reads it: the address of
+   * the pair, the fee of the pool in hundredths of a bip and the tick
+   * spacing. The pool is a constant product one, so it carries no price.
+   */
+  getSlot0(transaction?: StateTransaction): bigint {
+    return this.run(transaction, () => {
+      const address = BigInt(this.poolAddress);
+      const fee = BigInt(AMM_FEE_DENOMINATOR - AMM_FEE_NUMERATOR);
+      const tickSpacing = 0n;
+      return (address << 96n) | (fee << 64n) | (tickSpacing << 48n);
+    });
   }
 
   addLiquidity(
@@ -439,6 +491,46 @@ function wordU256(value: string): bigint {
 
 function mintLog(address: string, provider: string, liquidity: bigint): BcosDexLog {
   return { address, topics: [keccak256Hex(new TextEncoder().encode("Mint(address,uint256)"))], data: encodeDexLog(provider, liquidity) };
+}
+
+/**
+ * The event of a token that moves, in the shape an indexer of tokens reads
+ * it: the sender and the receiver are indexed, the amount is the data.
+ */
+function transferLog(token: string, from: string, to: string, amount: bigint): BcosDexLog {
+  return {
+    address: token,
+    topics: [
+      keccak256Hex(new TextEncoder().encode("Transfer(address,address,uint256)")),
+      addressTopic(from),
+      addressTopic(to),
+    ],
+    data: encodeDexLog(amount),
+  };
+}
+
+/**
+ * The event of a token that grants an allowance, in the shape an indexer of
+ * tokens reads it: the owner and the spender are indexed, the amount is the
+ * data.
+ */
+function approvalLog(token: string, owner: string, spender: string, amount: bigint): BcosDexLog {
+  return {
+    address: token,
+    topics: [
+      keccak256Hex(new TextEncoder().encode("Approval(address,address,uint256)")),
+      addressTopic(owner),
+      addressTopic(spender),
+    ],
+    data: encodeDexLog(amount),
+  };
+}
+
+/**
+ * An address as a topic: the address on the right of thirty two bytes.
+ */
+function addressTopic(address: string): string {
+  return `0x${"0".repeat(24)}${normalizeAddress(address).slice(2)}`;
 }
 
 function burnLog(address: string, provider: string, liquidity: bigint): BcosDexLog {
