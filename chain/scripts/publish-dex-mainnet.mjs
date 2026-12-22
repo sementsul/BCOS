@@ -24,6 +24,12 @@ if (!privateKey) throw new Error("Set DEPLOIER_PRIVATE_KEY: the key that pays th
 
 const provider = new ethers.JsonRpcProvider(RPC);
 const wallet = new ethers.Wallet(privateKey, provider);
+// The chain of the settlement refuses a transaction whose priority fee is
+// below one gwei, and its base fee is far lower than that.
+const FEES = {
+  maxPriorityFeePerGas: 1_000_000_000n,
+  maxFeePerGas: 2_000_000_000n,
+};
 const coder = ethers.AbiCoder.defaultAbiCoder();
 const selector = (signature) => ethers.id(signature).slice(0, 10);
 
