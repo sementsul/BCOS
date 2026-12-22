@@ -129,6 +129,63 @@ test("eth_sendRawTransaction rejects a sender outside the logical chain", async 
   assert.equal(body.error.code, -32000);
 });
 
+test("the signer list of * opens the chain to any sender", async () => {
+  // The admission decision: a closed list is the default, * makes the
+  // network public. The worker validates the envelope of any signer then.
+  const env = createEnv({ BCOS_LOGICAL_SIGNERS: "*" });
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_sendRawTransaction",
+    params: [ENVELOPE],
+  });
+  const body = await response.json();
+  assert.equal(body.error, undefined);
+  assert.match(body.result, /^0x[0-9a-f]{64}$/);
+});
+
+test("eth_sendRawTransaction refuses a sender with no account on the chain", async () => {
+  // The replay rejects the envelope of an account that does not exist, so
+  // the relayer must not pay the BSC carrier gas for it.
+  const env = createEnv({ BCOS_LOGICAL_SIGNERS: "*" });
+  const accounts = new Map();
+  const db = env.DB;
+  env.DB = {
+    prepare: (query) => {
+      const statement = db.prepare(query);
+      if (query.includes("FROM accounts")) {
+        statement.first = async () => null;
+      }
+      return statement;
+    },
+  };
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_sendRawTransaction",
+    params: [ENVELOPE],
+  });
+  const body = await response.json();
+  assert.equal(body.error.code, -32000);
+  assert.match(body.error.message, /no account on the chain/);
+});
+
+test("eth_sendRawTransaction refuses a gas price below the base fee", async () => {
+  // Signed for chain 32902, nonce 0, with maxFeePerGas 1,000,000 wei: below
+  // the 1 gwei base fee of the replay, so the chain would reject it.
+  const lowFee = "0x02f86b82808680830f4240830f4240830186a09433333333333333333333333333333333333333338080c080a082c92f8798afffe509e4d55c1ea61bf72a49162ea707c9b528a0fd85f1614c50a0098ac9bf71af38ec182024d2f6ddf64e8c599bfff72c03f32f42e86d5f87c373";
+  const env = createEnv();
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_sendRawTransaction",
+    params: [lowFee],
+  });
+  const body = await response.json();
+  assert.equal(body.error.code, -32000);
+  assert.match(body.error.message, /below the base fee/);
+});
+
 test("net_version and eth_syncing answer the way a wallet expects", async () => {
   const env = createEnv();
   const net = await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "net_version", params: [] })).json();

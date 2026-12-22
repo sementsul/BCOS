@@ -200,6 +200,16 @@ Operational facts of the public endpoint:
   `0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd`). An envelope of another
   account is validated and queued, but never becomes a logical transaction:
   adding a bot means adding its address to that list and redeploying.
+- **Opening the chain.** `BCOS_LOGICAL_SIGNERS = "*"` makes the chain public:
+  any sender whose envelope reaches the inbox is derived. The operator then
+  pays the BSC carrier gas of every queued envelope, so the public rule
+  belongs together with a relayer that only publishes envelopes of senders
+  it knows, or with a deposit that covers the carrier cost. The default
+  stays closed.
+- **Funding.** The native asset lives in the genesis of the replay; there is
+  no faucet and no token bridge for it. `chain/scripts/fund-logical-account.mjs`
+  signs a native transfer from the owner of the genesis to an account; the
+  account must be in `BCOS_LOGICAL_SIGNERS` before the script sends.
 - **Relayer.** `eth_sendRawTransaction` does not publish to BSC by itself.
   The queue in `pending_transactions` is drained by
   `chain/scripts/relay-raw-transactions.mjs`, which the operator runs with a

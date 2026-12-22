@@ -115,10 +115,20 @@ export async function loadDerivedState(
  *
  * An empty list means that every signer is followed, which is only safe
  * while the chain has no known signers.
+ *
+ * The single entry `*` opens the chain: every account whose signed envelope
+ * reaches the inbox becomes part of it. That is the normal rule of a public
+ * network, but the operator pays the BSC carrier gas of the queue and the
+ * state of the chain then grows with every sender, so it is an explicit
+ * choice rather than the default.
  */
 export function parseLogicalSigners(value: string | undefined): Set<string> {
   const signers = new Set<string>();
   if (value === undefined) return signers;
+  if (value.trim() === "*") {
+    signers.add("*");
+    return signers;
+  }
   for (const entry of value.split(",")) {
     const address = entry.trim();
     if (address.length === 0) continue;
@@ -128,6 +138,15 @@ export function parseLogicalSigners(value: string | undefined): Set<string> {
     signers.add(address.toLowerCase());
   }
   return signers;
+}
+
+/**
+ * Whether the account may write the history of the chain. An empty set means
+ * that the chain has no admission list, and `*` opens it explicitly.
+ */
+export function isLogicalSigner(signers: Set<string>, address: string): boolean {
+  if (signers.size === 0) return true;
+  return signers.has("*") || signers.has(address.toLowerCase());
 }
 
 export async function deriveInboxState(
@@ -233,7 +252,7 @@ export async function deriveInboxState(
     if (decoded.hash !== row.event_key.toLowerCase()) continue;
     // A signed envelope proves who signed it, not that the signer belongs
     // to the chain. Only the accounts of the chain may write the history.
-    if (logicalSigners.size > 0 && !logicalSigners.has(decoded.sender.toLowerCase())) {
+    if (!isLogicalSigner(logicalSigners, decoded.sender)) {
       continue;
     }
     // The same signed envelope can be submitted in multiple BSC carrier

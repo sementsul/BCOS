@@ -14,6 +14,9 @@
 //   DOS_INBOX_ADDRESS     the inbox of the settlement chain
 //   BSC_MAINNET_RPC_URL   the endpoint of BSC mainnet
 //   BCOS_RELAYER_LIMIT    the most transactions of one run, default 5
+//   BCOS_RELAYER_WATCH    "1" to keep running and poll the queue every
+//                         BCOS_RELAYER_INTERVAL seconds (default 10)
+//   BCOS_RELAYER_INTERVAL the poll interval in seconds, default 10
 //
 // Usage:
 //   node chain/scripts/relay-raw-transactions.mjs --dry-run
@@ -30,6 +33,8 @@ const BCOS_RPC = process.env.BCOS_RPC_URL ?? "https://8086.sementsulms.workers.d
 const BSC_RPC = process.env.BSC_MAINNET_RPC_URL ?? "https://bsc-dataseed.binance.org";
 const INBOX = process.env.DOS_INBOX_ADDRESS ?? "0x7678891dabd35E3ce41814702DA2AcFF49accF8C";
 const LIMIT = Number(process.env.BCOS_RELAYER_LIMIT ?? "5");
+const WATCH = process.env.BCOS_RELAYER_WATCH === "1";
+const INTERVAL_SECONDS = Number(process.env.BCOS_RELAYER_INTERVAL ?? "10");
 const dryRun = process.argv.includes("--dry-run");
 
 const privateKey = process.env.DEPLOYER_PRIVATE_KEY;
@@ -37,6 +42,9 @@ if (!privateKey) throw new Error("Set DEPLOYER_PRIVATE_KEY: the key that pays th
 if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) throw new Error("DEPLOYER_PRIVATE_KEY must be a 32-byte hex key.");
 if (!Number.isSafeInteger(LIMIT) || LIMIT < 1 || LIMIT > 100) {
   throw new Error("BCOS_RELAYER_LIMIT must be an integer from 1 to 100.");
+}
+if (!Number.isSafeInteger(INTERVAL_SECONDS) || INTERVAL_SECONDS < 1) {
+  throw new Error("BCOS_RELAYER_INTERVAL must be a positive integer.");
 }
 
 const provider = new ethers.JsonRpcProvider(BSC_RPC, 56, { staticNetwork: true });
@@ -59,13 +67,12 @@ async function rpc(method, params) {
   return payload.result;
 }
 
-async function main() {
-  console.log("logical endpoint:", BCOS_RPC);
-  console.log("settlement:", BSC_RPC, "| payer:", wallet.address);
+async function drainOnce() {
   const queue = await rpc("bcos_getPendingTransactions", { limit: LIMIT });
   const transactions = queue.transactions ?? [];
   console.log("queued:", transactions.length);
-  if (transactions.length === 0) return;
+  if (transactions.length === 0) return 0;
+  let drained = 0;
   for (const entry of transactions) {
     const stillPending = await rpc("bcos_getPendingTransactions", { limit: 1000 });
     if (!stillPending.transactions.some((item) => item.hash === entry.hash)) {
@@ -87,6 +94,26 @@ async function main() {
       throw new Error(`The carrier of ${entry.hash} failed on BSC.`);
     }
     console.log("carrier confirmed", receipt.hash, "block", receipt.blockNumber);
+    drained += 1;
+  }
+  return drained;
+}
+
+async function main() {
+  console.log("logical endpoint:", BCOS_RPC);
+  console.log("settlement:", BSC_RPC, "| payer:", wallet.address);
+  if (!WATCH) {
+    await drainOnce();
+    return;
+  }
+  console.log(`watching the queue every ${INTERVAL_SECONDS} seconds; stop with Ctrl+C`);
+  for (;;) {
+    try {
+      await drainOnce();
+    } catch (error) {
+      console.error("relay run failed:", error instanceof Error ? error.message : error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, INTERVAL_SECONDS * 1_000));
   }
 }
 

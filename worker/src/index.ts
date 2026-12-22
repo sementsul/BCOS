@@ -11,7 +11,7 @@ import {
   ZERO_STORAGE_WORD,
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
-import { deriveInboxState, loadDerivedState, parseLogicalSigners } from "./state-executor.js";
+import { deriveInboxState, isLogicalSigner, loadDerivedState, parseLogicalSigners } from "./state-executor.js";
 import { SubscriptionHub } from "./subscriptions.js";
 
 export { SubscriptionHub };
@@ -626,7 +626,7 @@ async function submitLogicalTransaction(rawValue: unknown, env: Env): Promise<st
     throw error;
   }
   const logicalSigners = parseLogicalSigners(env.BCOS_LOGICAL_SIGNERS);
-  if (logicalSigners.size > 0 && !logicalSigners.has(decoded.sender.toLowerCase())) {
+  if (!isLogicalSigner(logicalSigners, decoded.sender)) {
     throw new RpcFailure(-32000, "The sender is not a member of the logical chain.");
   }
   const head = await env.DB.prepare(
@@ -639,19 +639,29 @@ async function submitLogicalTransaction(rawValue: unknown, env: Env): Promise<st
   const account = await env.DB.prepare(
     "SELECT nonce, balance FROM accounts WHERE address = ?",
   ).bind(sender).first<{ nonce: string; balance: string }>();
-  if (account !== null) {
-    const nonce = parseDatabaseUint(account.nonce, "nonce");
-    if (decoded.nonce !== nonce) {
-      throw new RpcFailure(
-        -32000,
-        `Nonce mismatch: the chain expects ${nonce}, the transaction carries ${decoded.nonce}.`,
-      );
-    }
-    const balance = parseDatabaseUint(account.balance, "balance");
-    const gasPrice = decoded.gasPrice ?? decoded.maxFeePerGas ?? 0n;
-    if (balance < decoded.gasLimit * gasPrice + decoded.value) {
-      throw new RpcFailure(-32000, "Insufficient balance for the transaction.");
-    }
+  if (account === null) {
+    // The replay rejects a transaction whose sender is not an account of the
+    // chain, so the relayer would pay the BSC carrier gas for nothing. A
+    // new sender is funded first with fund-logical-account.mjs.
+    throw new RpcFailure(
+      -32000,
+      "The sender has no account on the chain; fund it before submitting.",
+    );
+  }
+  const nonce = parseDatabaseUint(account.nonce, "nonce");
+  if (decoded.nonce !== nonce) {
+    throw new RpcFailure(
+      -32000,
+      `Nonce mismatch: the chain expects ${nonce}, the transaction carries ${decoded.nonce}.`,
+    );
+  }
+  const balance = parseDatabaseUint(account.balance, "balance");
+  const gasPrice = decoded.gasPrice ?? decoded.maxFeePerGas ?? 0n;
+  if (balance < decoded.gasLimit * gasPrice + decoded.value) {
+    throw new RpcFailure(-32000, "Insufficient balance for the transaction.");
+  }
+  if (gasPrice < LOGICAL_BASE_FEE) {
+    throw new RpcFailure(-32000, "Gas price is below the base fee of the logical chain.");
   }
   await env.DB.prepare(
     `INSERT INTO pending_transactions
@@ -1029,7 +1039,7 @@ async function getDecodedTransaction(
     throw new Error("Stored transaction envelope does not match its indexed logical hash.");
   }
   const logicalSigners = parseLogicalSigners(env.BCOS_LOGICAL_SIGNERS);
-  if (logicalSigners.size > 0 && !logicalSigners.has(decoded.sender.toLowerCase())) {
+  if (!isLogicalSigner(logicalSigners, decoded.sender)) {
     throw new RpcFailure(-32000, "The envelope was signed by an account outside the logical chain.");
   }
 

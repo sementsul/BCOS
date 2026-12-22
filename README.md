@@ -107,9 +107,11 @@ created from the creator's nonce, and the router is a separate contract at
 nonce 8, so the pair keeps its address and its history.
 
 `MULTICALL.COM` at `0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50` answers the
-`aggregate` and `aggregate3` signatures of Multicall3 (`aggregate3` honours
-`allowFailure`), so a bot can batch reads into one call. It has its own
-address rather than the canonical `0xcA11bde05977b3631167028862bE2a173976CA11`.
+`aggregate3((address,bool,bytes)[])` call of Multicall3 (selector
+`0x82ad56cb`, `allowFailure` honoured, up to 24 calls and 1024 bytes of
+answer per call), so a bot can batch reads into one call. It has its own
+address rather than the canonical `0xcA11bde05977b3631167028862bE2a173976CA11`,
+and it does not implement the older `aggregate((address,bytes)[])` call.
 
 The endpoint also speaks WebSocket at `wss://8086.sementsulms.workers.dev/ws`
 with `eth_subscribe` for `newHeads` and `logs`, and it answers
