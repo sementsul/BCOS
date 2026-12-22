@@ -208,8 +208,11 @@ Operational facts of the public endpoint:
   envelope the wallet signed.
 - **Fees.** The logical chain's base fee is 1 gwei, so a signed envelope must
   carry `maxFeePerGas >= 1 gwei` (or a legacy `gasPrice` at or above it);
-  `eth_gasPrice` of the worker forwards the settlement chain price, which is
-  lower than the logical base fee. Use at least 2 gwei.
+  `eth_gasPrice` of the worker answers with 2 gwei, `eth_maxPriorityFeePerGas`
+  with 1 gwei and `eth_feeHistory` with a 1 gwei base fee and a 1 gwei
+  reward, so a wallet that asks the worker for a price builds an envelope
+  the chain accepts. A bot that hard-codes the settlement chain's 0.05 gwei
+  gets its envelope rejected as "Gas price below base fee".
 
 ## BSC testnet (chain ID 97)
 

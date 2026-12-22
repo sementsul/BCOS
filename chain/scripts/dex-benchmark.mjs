@@ -66,7 +66,7 @@ rows.push(["swapExactUsdtForBnb(uint256), gas", Number(BigInt(await rpc("eth_est
 ]))).toLocaleString("en-US")]);
 const price = await rpc("eth_gasPrice", []).catch(() => null);
 const pricePerGas = price === null ? gasPrice : BigInt(price);
-rows.push(["gas price of the settlement chain, gwei", ethers.formatUnits(pricePerGas, 9)]);
+rows.push(["gas price of the logical chain, gwei", ethers.formatUnits(pricePerGas, 9)]);
 rows.push(["swap, BNB", ethers.formatEther(BigInt(swapGas) * pricePerGas)]);
 
 console.log(`chain 32902 at ${rpcUrl} (chain ID ${chainId})\n`);

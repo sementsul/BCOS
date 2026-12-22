@@ -136,3 +136,23 @@ test("net_version and eth_syncing answer the way a wallet expects", async () => 
   const syncing = await (await rpc(env, { jsonrpc: "2.0", id: 2, method: "eth_syncing", params: [] })).json();
   assert.equal(syncing.result, false);
 });
+
+test("the fee methods answer the fee of the logical chain, not of BSC", async () => {
+  // The base fee of the replay is 1 gwei. A price below it produces an
+  // envelope that the chain rejects, so the worker must not forward the
+  // 0.05 gwei of BSC.
+  const env = createEnv();
+  const gasPrice = await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "eth_gasPrice", params: [] })).json();
+  assert.equal(gasPrice.result, "0x77359400"); // 2 gwei
+  const priority = await (await rpc(env, { jsonrpc: "2.0", id: 2, method: "eth_maxPriorityFeePerGas", params: [] })).json();
+  assert.equal(priority.result, "0x3b9aca00"); // 1 gwei
+  const history = await (await rpc(env, {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "eth_feeHistory",
+    params: ["0x2", "latest", [25, 75]],
+  })).json();
+  assert.equal(history.result.baseFeePerGas.length, 3);
+  assert.equal(history.result.reward.length, 2);
+  assert.equal(history.result.reward[0][0], "0x3b9aca00");
+});

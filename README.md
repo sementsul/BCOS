@@ -85,7 +85,7 @@ The numbers below were measured against the public endpoint with
 | `balanceOf(address)`, gas | 21,519 |
 | `swapExactBnbForUsdt(uint256)`, gas | 23,354 |
 | `swapExactUsdtForBnb(uint256)`, gas | 23,386 |
-| A swap at 0.05 gwei, BNB | 0.0000011677 |
+| A swap at the 2 gwei of the logical chain, BNB | 0.000046708 |
 
 A swap of a Solidity pair costs about 120 thousand gas, so the program is
 five times cheaper to run; on a settlement chain with a low gas price the

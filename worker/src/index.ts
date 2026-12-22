@@ -18,6 +18,13 @@ export { SubscriptionHub };
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_GAS_LIMIT = 100_000n;
+// The fee of the logical chain. It is fixed by the replay: the base fee is
+// 1 gwei and the fee of a transaction is its priority fee on top of that.
+// These values are the ones the chain itself accepts, so a wallet that asks
+// the worker for a price gets an answer that produces a valid envelope.
+const LOGICAL_BASE_FEE = 1_000_000_000n;
+const LOGICAL_MAX_PRIORITY_FEE_PER_GAS = 1_000_000_000n;
+const LOGICAL_GAS_PRICE = LOGICAL_BASE_FEE + LOGICAL_MAX_PRIORITY_FEE_PER_GAS;
 const DEFAULT_INSTRUCTION_LIMIT = 100_000;
 const MAX_INSTRUCTION_LIMIT = 1_000_000;
 const MAX_BODY_BYTES = 1_048_576;
@@ -422,6 +429,19 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
     const logicalChainId = env.BCOS_LOGICAL_CHAIN_ID ?? "32902";
     return toHexQuantity(BigInt(logicalChainId));
   }
+  if (request.method === "eth_gasPrice") {
+    // The fee of the logical chain, not the fee of the settlement chain:
+    // the base fee of the replay is 1 gwei, so a wallet that takes the price
+    // of BSC (0.05 gwei) would build an envelope the chain rejects as
+    // "Gas price below base fee".
+    return toHexQuantity(LOGICAL_GAS_PRICE);
+  }
+  if (request.method === "eth_maxPriorityFeePerGas") {
+    return toHexQuantity(LOGICAL_MAX_PRIORITY_FEE_PER_GAS);
+  }
+  if (request.method === "eth_feeHistory") {
+    return getLogicalFeeHistory(request.params);
+  }
   if (SETTLEMENT_METHODS.has(request.method)) {
     // A call to a contract of the logical chain is served here; a call to a
     // contract of the settlement chain, such as the inbox, goes there.
@@ -685,6 +705,54 @@ async function getPendingTransactions(
       envelope: row.envelope,
       receivedAt: row.received_at,
     })),
+  };
+}
+
+/**
+ * The fee history of the logical chain. The base fee of the replay is fixed,
+ * so every block carries the same base fee, and the reward at every
+ * percentile is the priority fee that the chain accepts. A wallet that builds
+ * a fee from this history gets a price the chain accepts.
+ */
+function getLogicalFeeHistory(paramsValue: JsonRpcParams | undefined): unknown {
+  if (!Array.isArray(paramsValue) || paramsValue.length < 2 || paramsValue.length > 3) {
+    throw new RpcFailure(-32602, "Expected block count, newest block, and optional reward percentiles.");
+  }
+  const blockCount = parseHexQuantity(paramsValue[0], "block count");
+  if (blockCount < 1n || blockCount > 1024n) {
+    throw new RpcFailure(-32602, "block count must be between 0x1 and 0x400.");
+  }
+  const percentiles = paramsValue.length === 3 ? paramsValue[2] : undefined;
+  if (
+    percentiles !== undefined &&
+    (!Array.isArray(percentiles) ||
+      percentiles.length > 100 ||
+      percentiles.some((value, index) =>
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 100 ||
+        (index > 0 && value < (percentiles[index - 1] as number)),
+      ))
+  ) {
+    throw new RpcFailure(-32602, "reward percentiles must be an ascending array of up to 100 numbers from 0 to 100.");
+  }
+  const count = Number(blockCount);
+  const baseFeePerGas = Array.from({ length: count + 1 }, () => toHexQuantity(LOGICAL_BASE_FEE));
+  const gasUsedRatio = Array.from({ length: count }, () => 0);
+  return {
+    oldestBlock: "0x0",
+    baseFeePerGas,
+    gasUsedRatio,
+    ...(percentiles === undefined
+      ? {}
+      : {
+          reward: Array.from({ length: count }, () =>
+            Array.from({ length: (percentiles as unknown[]).length }, () =>
+              toHexQuantity(LOGICAL_MAX_PRIORITY_FEE_PER_GAS),
+            ),
+          ),
+        }),
   };
 }
 
