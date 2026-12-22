@@ -107,6 +107,30 @@ macro BCOS_EMIT_LOG topics, data, length {
     int 60h
 }
 
+; Reaches the accounting of the decentralised exchange. The request is the
+; calldata of the call with its first byte replaced by the operation, so the
+; contract never has to copy the arguments: the operation sits at the start
+; of the request and the three words of arguments follow it. The answer is a
+; flag and two words. The words are the calling convention of the chain: an
+; address is padded on the left, an amount is big endian, which is what the
+; calldata holds. The macro leaves the answer in the buffer, and the contract
+; reads it.
+macro BCOS_CALL_DEX request, answer {
+    mov ax,0D00h
+    mov si,request
+    mov di,answer
+    int 60h
+}
+
+; Hands the answer of the call back to the chain. The buffer holds the
+; words of the answer, the length is in CX.
+macro BCOS_RETURN_DATA buffer, length {
+    mov ax,0200h
+    mov dx,buffer
+    mov cx,length
+    int 60h
+}
+
 ; Leaves the program.
 macro BCOS_REVERT {
     hlt

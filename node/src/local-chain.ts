@@ -17,6 +17,8 @@ import {
   TransactionDecodeError,
   type DecodedSignedTransaction,
 } from "./transaction.js";
+import { BcosDex, createDexRuntime } from "./dex.js";
+import type { DexRuntime } from "./int60.js";
 import { assertU256 } from "./u256.js";
 
 const U256_MAX = (1n << 256n) - 1n;
@@ -31,6 +33,13 @@ export interface LocalChainOptions {
   baseSnapshot?: Uint8Array;
   feeRecipient?: string;
   allocations?: Readonly<Record<string, bigint>>;
+  /**
+   * The contracts of the decentralised exchange. A DOS contract reaches this
+   * accounting through the system call 0Dh, so the balances of the token and
+   * the reserves of the pool live in the state of the chain and not in the
+   * program.
+   */
+  dex?: { usdtAddress: string; poolAddress: string };
 }
 
 export interface LocalLog {
@@ -98,6 +107,7 @@ export class LocalChain {
   private readonly blockGasLimit: bigint;
   private readonly instructionLimit: number;
   private readonly baseSnapshot: Uint8Array | undefined;
+  private readonly dex: DexRuntime | undefined;
   private readonly blocks: LocalBlock[] = [];
   private readonly transactions = new Map<string, StoredTransaction>();
 
@@ -106,6 +116,10 @@ export class LocalChain {
     this.chainId = options.chainId ?? 8086n;
     this.blockGasLimit = options.blockGasLimit ?? 30_000_000n;
     this.instructionLimit = options.instructionLimit ?? 100_000;
+    this.dex =
+      options.dex === undefined
+        ? undefined
+        : createDexRuntime(new BcosDex(this.state, options.dex.usdtAddress, options.dex.poolAddress));
     this.feeRecipient = normalizeAddress(
       options.feeRecipient ?? "0x0000000000000000000000000000000000000001",
     );
@@ -221,6 +235,7 @@ export class LocalChain {
             const result = executeComInTransaction(execution, code, executionGas, {
               baseSnapshot: this.baseSnapshot,
               instructionLimit: this.instructionLimit,
+              dex: this.dex,
               call: {
                 calldata: decoded.data,
                 contractAddress: decoded.to,

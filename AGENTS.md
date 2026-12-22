@@ -33,8 +33,12 @@ environment; say so if asked.
 - A `.COM` program starts at `PSP:0100`. The PSP is a 256-byte structure;
   DOS programs do not receive EVM calldata or a EVM ABI.
 - The portable INT 60h API covers functions `01h` through `0Bh`, plus
-  `0Ch` for a chain-ID word (`8086`). `AH=05h` does not contain the chain ID;
+  `0Ch` for a chain-ID word (`8086`) and `0Dh` for the accounting of the
+  exchange. `AH=05h` does not contain the chain ID;
   use `AH=0Ch` for a versioned chain domain.
+- The exchange call `AH=0Dh` takes the calldata of the call with its first
+  byte replaced by the operation, and answers with a flag and two words. A
+  refused operation fails the whole call, so the block keeps nothing of it.
 - Determinism mechanisms:
   - Count executed instructions rather than wall-clock time for hardware
     delivery, instruction and interrupt accounting (CPU scheduling uses this).

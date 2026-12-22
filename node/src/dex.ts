@@ -1,11 +1,134 @@
 import { keccak256Hex } from "./keccak.js";
 import { StateManager, StateTransaction, normalizeAddress } from "./state.js";
-import { getAmountIn, getAmountOut, getLiquidityMinted, getAmountsForLiquidity } from "./dex-math.js";
+import { getAmountOut, getLiquidityMinted, getAmountsForLiquidity } from "./dex-math.js";
+import type { DexRequest, DexResult, DexRuntime, EvmLog } from "./int60.js";
 
 export interface BcosDexLog {
   address: string;
   topics: string[];
   data: Uint8Array;
+}
+
+/**
+ * The token of the chain counts eighteen decimals.
+ */
+export const USDT_DECIMALS = 18n;
+
+/**
+ * Builds the runtime that a DOS contract reaches through the system call
+ * 0Dh. The arguments arrive as words of the calling convention: an address
+ * is padded on the left, an amount is big endian.
+ *
+ * The runtime works in the transaction of the calling contract, so that the
+ * accounting of the exchange is part of the same block and rolls back with
+ * it when the call fails.
+ */
+export function createDexRuntime(dex: BcosDex): DexRuntime {
+  const addressOf = (word: string): string => `0x${word.slice(-40)}`.toLowerCase();
+  const amountOf = (word: string): bigint => {
+    const digits = word.startsWith("0x") ? word.slice(2) : word;
+    return digits === "" ? 0n : BigInt(`0x${digits}`);
+  };
+  return {
+    call(request: DexRequest, transaction: StateTransaction): DexResult {
+      const argument = (index: number): string => request.args[index] ?? "";
+      try {
+        switch (request.op) {
+          case 1:
+            dex.initializePair(addressOf(argument(0)), addressOf(argument(1)), transaction);
+            return { ok: true, result: 0n, second: 0n, logs: [] };
+          case 2:
+            dex.mintUsdt(addressOf(argument(0)), amountOf(argument(1)), transaction);
+            return { ok: true, result: 0n, second: 0n, logs: [] };
+          case 3:
+            return {
+              ok: true,
+              result: dex.usdtBalanceOf(addressOf(argument(0)), transaction),
+              second: 0n,
+              logs: [],
+            };
+          case 4:
+            return { ok: true, result: dex.usdtTotalSupply(transaction), second: 0n, logs: [] };
+          case 5: {
+            const reserves = dex.getReserves(transaction);
+            return { ok: true, result: reserves.reserve0, second: reserves.reserve1, logs: [] };
+          }
+          case 6: {
+            const added = dex.addLiquidity(
+              request.sender,
+              amountOf(argument(0)),
+              amountOf(argument(1)),
+              transaction,
+            );
+            return {
+              ok: true,
+              result: added.liquidity,
+              second: 0n,
+              logs: added.logs.map((log) => toEvmLog(log)),
+            };
+          }
+          case 7: {
+            const swapped = dex.swapExactBnbForUsdt(
+              request.sender,
+              request.args[0] === undefined ? request.value : amountOf(argument(0)),
+              transaction,
+            );
+            return {
+              ok: true,
+              result: swapped.amountOut,
+              second: 0n,
+              logs: swapped.logs.map((log) => toEvmLog(log)),
+            };
+          }
+          case 8: {
+            const balance = dex.transferUsdt(
+              request.sender,
+              addressOf(argument(0)),
+              amountOf(argument(1)),
+              transaction,
+            );
+            return { ok: true, result: balance, second: 0n, logs: [] };
+          }
+          case 9: {
+            const allowance = dex.approveUsdt(
+              request.sender,
+              addressOf(argument(0)),
+              amountOf(argument(1)),
+              transaction,
+            );
+            return { ok: true, result: allowance, second: 0n, logs: [] };
+          }
+          case 10:
+            return {
+              ok: true,
+              result: dex.allowanceUsdt(addressOf(argument(0)), addressOf(argument(1)), transaction),
+              second: 0n,
+              logs: [],
+            };
+          case 11: {
+            const removed = dex.removeLiquidity(request.sender, amountOf(argument(0)), transaction);
+            return {
+              ok: true,
+              result: removed.amount0,
+              second: removed.amount1,
+              logs: removed.logs.map((log) => toEvmLog(log)),
+            };
+          }
+          case 12:
+            return { ok: true, result: USDT_DECIMALS, second: 0n, logs: [] };
+          default:
+            return { ok: false, result: 0n, second: 0n, logs: [] };
+        }
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        return { ok: false, result: 0n, second: 0n, logs: [] };
+      }
+    },
+  };
+}
+
+function toEvmLog(log: BcosDexLog): EvmLog {
+  return { address: log.address, topics: log.topics, data: log.data };
 }
 
 export class BcosDex {
@@ -18,72 +141,80 @@ export class BcosDex {
     this.poolAddress = normalizeAddress(poolAddress);
   }
 
-  initializePair(token0: string, token1: string): void {
-    const transaction = this.state.beginTransaction();
-    try {
-      transaction.setStorage(this.poolAddress, token0Slot(), addressWord(normalizeAddress(token0)));
-      transaction.setStorage(this.poolAddress, token1Slot(), addressWord(normalizeAddress(token1)));
-      transaction.commit();
-    } catch (error) {
-      transaction.rollback();
-      throw error;
-    }
+  initializePair(token0: string, token1: string, transaction?: StateTransaction): void {
+    this.run(transaction, (tx) => {
+      tx.setStorage(this.poolAddress, token0Slot(), addressWord(normalizeAddress(token0)));
+      tx.setStorage(this.poolAddress, token1Slot(), addressWord(normalizeAddress(token1)));
+    });
   }
 
-  mintUsdt(to: string, amount: bigint): void {
-    const transaction = this.state.beginTransaction();
-    try {
+  mintUsdt(to: string, amount: bigint, transaction?: StateTransaction): void {
+    this.run(transaction, (tx) => {
       const address = normalizeAddress(to);
-      const balance = this.usdtBalance(transaction, address) + amount;
-      transaction.setStorage(this.usdtAddress, usdtBalanceSlot(address), u256Word(balance));
-      const supply = this.usdtTotalSupplyInTransaction(transaction) + amount;
-      transaction.setStorage(this.usdtAddress, usdtSupplySlot(), u256Word(supply));
-      transaction.commit();
-    } catch (error) {
-      transaction.rollback();
-      throw error;
-    }
+      const balance = this.usdtBalance(tx, address) + amount;
+      tx.setStorage(this.usdtAddress, usdtBalanceSlot(address), u256Word(balance));
+      const supply = this.usdtTotalSupplyInTransaction(tx) + amount;
+      tx.setStorage(this.usdtAddress, usdtSupplySlot(), u256Word(supply));
+    });
   }
 
-  usdtBalanceOf(address: string): bigint {
-    const transaction = this.state.beginTransaction();
-    try {
-      return this.usdtBalance(transaction, normalizeAddress(address));
-    } finally {
-      transaction.rollback();
-    }
+  transferUsdt(
+    from: string,
+    to: string,
+    amount: bigint,
+    transaction?: StateTransaction,
+  ): bigint {
+    return this.run(transaction, (tx) => {
+      const sender = normalizeAddress(from);
+      const recipient = normalizeAddress(to);
+      const balance = this.usdtBalance(tx, sender);
+      if (balance < amount) throw new RangeError("Insufficient USDT balance.");
+      this.setUsdtBalance(tx, sender, balance - amount);
+      this.setUsdtBalance(tx, recipient, this.usdtBalance(tx, recipient) + amount);
+      return this.usdtBalance(tx, sender);
+    });
   }
 
-  usdtTotalSupply(): bigint {
-    const transaction = this.state.beginTransaction();
-    try {
-      return this.usdtTotalSupplyInTransaction(transaction);
-    } finally {
-      transaction.rollback();
-    }
+  approveUsdt(
+    owner: string,
+    spender: string,
+    amount: bigint,
+    transaction?: StateTransaction,
+  ): bigint {
+    return this.run(transaction, (tx) => {
+      this.setAllowance(tx, normalizeAddress(owner), normalizeAddress(spender), amount);
+      return amount;
+    });
   }
 
-  getReserves(): { reserve0: bigint; reserve1: bigint } {
-    const transaction = this.state.beginTransaction();
-    try {
-      return {
-        reserve0: wordU256(transaction.getStorage(this.poolAddress, reserve0Slot())),
-        reserve1: wordU256(transaction.getStorage(this.poolAddress, reserve1Slot())),
-      };
-    } finally {
-      transaction.rollback();
-    }
+  allowanceUsdt(owner: string, spender: string, transaction?: StateTransaction): bigint {
+    return this.run(transaction, (tx) =>
+      this.allowance(tx, normalizeAddress(owner), normalizeAddress(spender)),
+    );
+  }
+
+  usdtBalanceOf(address: string, transaction?: StateTransaction): bigint {
+    return this.run(transaction, (tx) => this.usdtBalance(tx, normalizeAddress(address)));
+  }
+
+  usdtTotalSupply(transaction?: StateTransaction): bigint {
+    return this.run(transaction, (tx) => this.usdtTotalSupplyInTransaction(tx));
+  }
+
+  getReserves(transaction?: StateTransaction): { reserve0: bigint; reserve1: bigint } {
+    return this.run(transaction, (tx) => this.getReservesInTransaction(tx));
   }
 
   addLiquidity(
     provider: string,
     amount0: bigint,
     amount1: bigint,
+    transaction?: StateTransaction,
   ): { liquidity: bigint; logs: readonly BcosDexLog[] } {
-    const transaction = this.state.beginTransaction();
-    try {
-      const reserves = this.getReservesInTransaction(transaction);
-      const supply = this.lpSupply(transaction);
+    return this.run(transaction, (tx) => {
+      const owner = normalizeAddress(provider);
+      const reserves = this.getReservesInTransaction(tx);
+      const supply = this.lpSupply(tx);
       const minted = getLiquidityMinted(
         amount0,
         amount1,
@@ -92,73 +223,95 @@ export class BcosDex {
         supply,
       );
 
-      transaction.transfer(normalizeAddress(provider), this.poolAddress, amount0);
-      this.setUsdtBalance(transaction, normalizeAddress(provider), this.usdtBalance(transaction, normalizeAddress(provider)) - amount1);
-      this.setUsdtBalance(transaction, this.poolAddress, this.usdtBalance(transaction, this.poolAddress) + amount1);
-      transaction.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 + amount0));
-      transaction.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 + amount1));
-      this.setLpSupply(transaction, supply + minted.liquidity + minted.minimumLiquidity);
-      this.setLpBalance(transaction, normalizeAddress(provider), this.lpBalance(transaction, normalizeAddress(provider)) + minted.liquidity);
-      transaction.commit();
+      const usdt = this.usdtBalance(tx, owner);
+      if (usdt < amount1) throw new RangeError("Insufficient USDT balance.");
+
+      tx.transfer(owner, this.poolAddress, amount0);
+      this.setUsdtBalance(tx, owner, usdt - amount1);
+      this.setUsdtBalance(tx, this.poolAddress, this.usdtBalance(tx, this.poolAddress) + amount1);
+      tx.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 + amount0));
+      tx.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 + amount1));
+      this.setLpSupply(tx, supply + minted.liquidity + minted.minimumLiquidity);
+      this.setLpBalance(tx, owner, this.lpBalance(tx, owner) + minted.liquidity);
       return {
         liquidity: minted.liquidity,
-        logs: [mintLog(this.poolAddress, normalizeAddress(provider), minted.liquidity)],
+        logs: [mintLog(this.poolAddress, owner, minted.liquidity)],
       };
-    } catch (error) {
-      transaction.rollback();
-      throw error;
-    }
+    });
   }
 
   swapExactBnbForUsdt(
     buyer: string,
     amountIn: bigint,
+    transaction?: StateTransaction,
   ): { amountOut: bigint; logs: readonly BcosDexLog[] } {
-    const transaction = this.state.beginTransaction();
-    try {
-      const reserves = this.getReservesInTransaction(transaction);
+    return this.run(transaction, (tx) => {
+      const owner = normalizeAddress(buyer);
+      const reserves = this.getReservesInTransaction(tx);
       const amountOut = getAmountOut(amountIn, reserves.reserve0, reserves.reserve1);
       if (amountOut === 0n) throw new RangeError("Swap produces zero USDT.");
+      const usdt = this.usdtBalance(tx, this.poolAddress);
+      if (usdt < amountOut) throw new RangeError("The pool holds too little USDT.");
 
-      transaction.transfer(normalizeAddress(buyer), this.poolAddress, amountIn);
-      this.setUsdtBalance(transaction, this.poolAddress, this.usdtBalance(transaction, this.poolAddress) - amountOut);
-      this.setUsdtBalance(transaction, normalizeAddress(buyer), this.usdtBalance(transaction, normalizeAddress(buyer)) + amountOut);
-      transaction.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 + amountIn));
-      transaction.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 - amountOut));
-      transaction.commit();
+      tx.transfer(owner, this.poolAddress, amountIn);
+      this.setUsdtBalance(tx, this.poolAddress, usdt - amountOut);
+      this.setUsdtBalance(tx, owner, this.usdtBalance(tx, owner) + amountOut);
+      tx.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 + amountIn));
+      tx.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 - amountOut));
       return {
         amountOut,
         logs: [
-          swapLog(this.poolAddress, normalizeAddress(buyer), amountIn, amountOut),
+          swapLog(this.poolAddress, owner, amountIn, amountOut),
           syncLog(this.poolAddress, reserves.reserve0 + amountIn, reserves.reserve1 - amountOut),
         ],
       };
-    } catch (error) {
-      transaction.rollback();
-      throw error;
-    }
+    });
   }
 
-  removeLiquidity(provider: string, liquidity: bigint): { amount0: bigint; amount1: bigint } {
-    const transaction = this.state.beginTransaction();
-    try {
+  removeLiquidity(
+    provider: string,
+    liquidity: bigint,
+    transaction?: StateTransaction,
+  ): { amount0: bigint; amount1: bigint; logs: readonly BcosDexLog[] } {
+    return this.run(transaction, (tx) => {
       const address = normalizeAddress(provider);
-      const reserves = this.getReservesInTransaction(transaction);
-      const supply = this.lpSupply(transaction);
+      const reserves = this.getReservesInTransaction(tx);
+      const supply = this.lpSupply(tx);
       const amounts = getAmountsForLiquidity(liquidity, reserves.reserve0, reserves.reserve1, supply);
-      if (this.lpBalance(transaction, address) < liquidity) throw new RangeError("Insufficient LP balance.");
+      if (this.lpBalance(tx, address) < liquidity) throw new RangeError("Insufficient LP balance.");
 
-      this.setLpBalance(transaction, address, this.lpBalance(transaction, address) - liquidity);
-      this.setLpSupply(transaction, supply - liquidity);
-      transaction.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 - amounts.amountA));
-      transaction.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 - amounts.amountB));
-      transaction.transfer(this.poolAddress, address, amounts.amountA);
-      this.setUsdtBalance(transaction, this.poolAddress, this.usdtBalance(transaction, this.poolAddress) - amounts.amountB);
-      this.setUsdtBalance(transaction, address, this.usdtBalance(transaction, address) + amounts.amountB);
-      transaction.commit();
-      return { amount0: amounts.amountA, amount1: amounts.amountB };
+      this.setLpBalance(tx, address, this.lpBalance(tx, address) - liquidity);
+      this.setLpSupply(tx, supply - liquidity);
+      tx.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 - amounts.amountA));
+      tx.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 - amounts.amountB));
+      tx.transfer(this.poolAddress, address, amounts.amountA);
+      this.setUsdtBalance(tx, this.poolAddress, this.usdtBalance(tx, this.poolAddress) - amounts.amountB);
+      this.setUsdtBalance(tx, address, this.usdtBalance(tx, address) + amounts.amountB);
+      return {
+        amount0: amounts.amountA,
+        amount1: amounts.amountB,
+        logs: [burnLog(this.poolAddress, address, liquidity)],
+      };
+    });
+  }
+
+  /**
+   * Runs the accounting of the exchange in one transaction. Without a
+   * transaction of the caller the exchange opens its own, and the changes
+   * reach the state of the chain when it commits. With the transaction of
+   * the caller the changes belong to that transaction, so the block keeps
+   * them together and drops them when the call fails.
+   */
+  private run<T>(transaction: StateTransaction | undefined, action: (tx: StateTransaction) => T): T {
+    const own = transaction === undefined
+      ? this.state.beginTransaction()
+      : transaction.beginNestedTransaction();
+    try {
+      const result = action(own);
+      own.commit();
+      return result;
     } catch (error) {
-      transaction.rollback();
+      own.rollback();
       throw error;
     }
   }
@@ -180,6 +333,19 @@ export class BcosDex {
 
   private usdtTotalSupplyInTransaction(transaction: StateTransaction): bigint {
     return wordU256(transaction.getStorage(this.usdtAddress, usdtSupplySlot()));
+  }
+
+  private allowance(transaction: StateTransaction, owner: string, spender: string): bigint {
+    return wordU256(transaction.getStorage(this.usdtAddress, allowanceSlot(owner, spender)));
+  }
+
+  private setAllowance(
+    transaction: StateTransaction,
+    owner: string,
+    spender: string,
+    amount: bigint,
+  ): void {
+    transaction.setStorage(this.usdtAddress, allowanceSlot(owner, spender), u256Word(amount));
   }
 
   private lpSupply(transaction: StateTransaction): bigint {
@@ -243,6 +409,22 @@ function keccak256StorageWord(label: string, address?: string): string {
   return keccak256Hex(combined);
 }
 
+/**
+ * The slot of an allowance holds the owner and the spender, so that an
+ * allowance of one pair never touches the allowance of another.
+ */
+function allowanceSlot(owner: string, spender: string): string {
+  const encoder = new TextEncoder();
+  const labelBytes = encoder.encode("USDT_ALLOWANCE");
+  const addressBytes = Uint8Array.from(
+    Buffer.from(normalizeAddress(owner).slice(2) + normalizeAddress(spender).slice(2), "hex"),
+  );
+  const combined = new Uint8Array(labelBytes.length + addressBytes.length);
+  combined.set(labelBytes);
+  combined.set(addressBytes, labelBytes.length);
+  return keccak256Hex(combined);
+}
+
 function addressWord(address: string): string {
   return `0x${"0".repeat(24)}${address.slice(2)}`;
 }
@@ -257,6 +439,10 @@ function wordU256(value: string): bigint {
 
 function mintLog(address: string, provider: string, liquidity: bigint): BcosDexLog {
   return { address, topics: [keccak256Hex(new TextEncoder().encode("Mint(address,uint256)"))], data: encodeDexLog(provider, liquidity) };
+}
+
+function burnLog(address: string, provider: string, liquidity: bigint): BcosDexLog {
+  return { address, topics: [keccak256Hex(new TextEncoder().encode("Burn(address,uint256)"))], data: encodeDexLog(provider, liquidity) };
 }
 
 function swapLog(address: string, buyer: string, amountIn: bigint, amountOut: bigint): BcosDexLog {

@@ -13,6 +13,8 @@ import { loadComProgram, MAX_COM_PROGRAM_SIZE } from "./dos-program.js";
 import { executeComInTransaction } from "./sdk.js";
 import { normalizeAddress, StateManager } from "./state.js";
 import { LocalChain, LocalTransactionError } from "./local-chain.js";
+import { BcosDex, createDexRuntime } from "./dex.js";
+import type { DexRuntime } from "./int60.js";
 import { assertU256 } from "./u256.js";
 
 const JSON_RPC_VERSION = "2.0";
@@ -59,6 +61,11 @@ export interface LocalRpcOptions {
   feeRecipient?: string;
   allocations?: Readonly<Record<string, bigint>>;
   engineJwtSecret?: string;
+  /**
+   * The contracts of the decentralised exchange, which a DOS contract
+   * reaches through the system call 0Dh.
+   */
+  dex?: { usdtAddress: string; poolAddress: string };
 }
 
 class RpcFailure extends Error {
@@ -103,7 +110,11 @@ export function createLocalRpcServer(options: LocalRpcOptions = {}): Server {
     baseSnapshot: options.baseSnapshot,
     feeRecipient: options.feeRecipient,
     allocations,
+    dex: options.dex,
   });
+  const dexRuntime: DexRuntime | undefined = options.dex === undefined
+    ? undefined
+    : createDexRuntime(new BcosDex(state, options.dex.usdtAddress, options.dex.poolAddress));
   if (Object.keys(allocations).length > 0) {
     const genesis = state.beginTransaction();
     for (const [address, balance] of Object.entries(allocations)) {
@@ -123,6 +134,7 @@ export function createLocalRpcServer(options: LocalRpcOptions = {}): Server {
       state,
       baseSnapshot: options.baseSnapshot,
       localChain,
+      dexRuntime,
       enginePayloads,
       engineForkchoice,
       engineJwtSecret: options.engineJwtSecret,
@@ -139,6 +151,7 @@ interface ResolvedRpcOptions {
   state: StateManager;
   baseSnapshot?: Uint8Array;
   localChain: LocalChain;
+  dexRuntime?: DexRuntime;
   enginePayloads: Map<string, unknown>;
   engineForkchoice: Map<string, unknown>;
   engineJwtSecret?: string;
@@ -605,6 +618,7 @@ function simulateContractCall(
     const result = executeComInTransaction(transaction, code, gas, {
       baseSnapshot: options.baseSnapshot,
       instructionLimit: options.instructionLimit,
+      dex: options.dexRuntime,
       call: {
         calldata,
         contractAddress: to,

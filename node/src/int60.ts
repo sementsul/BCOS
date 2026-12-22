@@ -30,6 +30,7 @@ export const INT60_GAS = {
   keccakPerWord: 6n,
   ecrecover: 3_000n,
   crossContract: 700n,
+  dex: 2_000n,
   logBase: 375n,
   logTopic: 375n,
   logDataByte: 8n,
@@ -63,6 +64,33 @@ export interface NestedContractResult {
   logs?: readonly EvmLog[];
 }
 
+export interface DexRequest {
+  op: number;
+  args: readonly string[];
+  value: bigint;
+  sender: string;
+}
+
+export interface DexResult {
+  ok: boolean;
+  result: bigint;
+  second: bigint;
+  logs: readonly EvmLog[];
+}
+
+/**
+ * The accounting of the decentralised exchange, reached from a DOS contract.
+ * The node owns it, so a contract does not have to keep the balances
+ * itself: it asks the runtime and reports the answer.
+ */
+export interface DexRuntime {
+  /**
+   * The accounting runs in the transaction of the calling contract, so the
+   * block keeps it and rolls it back when the call fails.
+   */
+  call(request: DexRequest, transaction: StateTransaction): DexResult;
+}
+
 export interface Int60ExecutionContext {
   calldata: Uint8Array;
   contractAddress: string;
@@ -79,6 +107,7 @@ export interface Int60ExecutionContext {
   maxCallDepth?: number;
   executingContracts?: ReadonlySet<string>;
   invokeContract?: (request: NestedContractCall) => NestedContractResult;
+  dex?: DexRuntime;
 }
 
 export function createInt60Handler(context: Int60ExecutionContext): InterruptHandler {
@@ -151,6 +180,8 @@ export function createInt60Handler(context: Int60ExecutionContext): InterruptHan
         writeSegmented(memory, registers.es, registers.di, bytesOfWord(8086n));
         succeed(registers);
         return;
+      case 0x0d:
+        return handleDex(context, registers, memory);
       default:
         fail(registers);
         return;
@@ -365,6 +396,54 @@ function handleLog(
     BigInt(data.length) * INT60_GAS.logDataByte,
   );
   context.logs.push({ address: contractAddress, topics, data });
+  succeed(registers);
+}
+
+/**
+ * Reaches the accounting of the decentralised exchange.
+ *
+ * The request is read from the caller's memory: the operation, then the
+ * words of the arguments. The request is the calldata of the call with
+ * its first byte replaced by the operation, so a contract does not have to
+ * copy the arguments at all. The answer is written back as a flag and two
+ * words. The events of the runtime are added to the events of the contract.
+ */
+function handleDex(
+  context: Int60ExecutionContext,
+  registers: CpuRegisters,
+  memory: RealModeMemory,
+): void {
+  if (context.dex === undefined) {
+    fail(registers);
+    return;
+  }
+  const request = readSegmented(memory, registers.ds, registers.si, 97);
+  const op = request[0]!;
+  const word = (index: number): string => {
+    const offset = 4 + index * 32;
+    return bytesToHex(request.subarray(offset, offset + 32));
+  };
+  const args = [word(0), word(1), word(2)];
+  context.gas.charge(INT60_GAS.dex);
+  const result = context.dex.call({
+    op,
+    args,
+    value: context.value,
+    sender: context.sender,
+  }, context.state);
+  for (const log of result.logs) {
+    context.logs.push(log);
+  }
+  const answer = new Uint8Array(65);
+  answer[0] = result.ok ? 1 : 0;
+  answer.set(bytesOfWord(result.result), 1);
+  answer.set(bytesOfWord(result.second), 33);
+  writeSegmented(memory, registers.es, registers.di, answer);
+  if (!result.ok) {
+    // The exchange refused the operation. The call fails as a whole, so
+    // that the block keeps no half of it.
+    throw new RangeError("The exchange refused the operation.");
+  }
   succeed(registers);
 }
 

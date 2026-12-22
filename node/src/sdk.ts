@@ -10,6 +10,7 @@ import { GasMeter, OutOfGasError } from "./gas-meter.js";
 import { loadComProgram } from "./dos-program.js";
 import {
   createInt60Handler,
+  type DexRuntime,
   type EvmLog,
   type Int60ExecutionContext,
   type NestedContractCall,
@@ -34,6 +35,11 @@ export interface SimulateComOptions {
   gasLimit?: bigint;
   instructionLimit?: number;
   call?: ComCallContext;
+  /**
+   * The accounting of the decentralised exchange, which a DOS contract
+   * reaches through the system call 0Dh.
+   */
+  dex?: DexRuntime;
 }
 
 export interface ComCallContext {
@@ -128,6 +134,7 @@ export function executeComInTransaction(
     maxCallDepth: call.maxCallDepth,
     callDepth: call.callDepth,
     executingContracts: call.executingContracts,
+    dex: options.dex,
     invokeContract: call.invokeContract ?? ((request) => {
       const nestedCode = request.state.getCode(request.address);
       if (nestedCode.length === 0) return { success: false, returnData: new Uint8Array() };
@@ -135,6 +142,7 @@ export function executeComInTransaction(
         const nested = executeComInTransaction(request.state, nestedCode, request.gas, {
           instructionLimit: options.instructionLimit,
           baseSnapshot: options.baseSnapshot,
+          dex: options.dex,
           call: {
             calldata: request.calldata,
             contractAddress: request.address,

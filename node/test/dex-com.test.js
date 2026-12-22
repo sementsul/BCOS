@@ -3,58 +3,105 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
-  createDosNode,
+  BcosDex,
+  createDexRuntime,
   executeComInTransaction,
+  functionSelector,
   GasMeter,
   StateManager,
-  functionSelector,
 } from "../dist/core.js";
 
-test("compiled USDT COM is an explicit unsupported stub", async () => {
-  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
-  const node = createDosNode();
-  const calldata = Uint8Array.from(Buffer.from(functionSelector("decimals()").slice(2).padEnd(8, "0"), "hex"));
-  const result = node.simulateCom(code, {
+const USDT = "0x1111111111111111111111111111111111111111";
+const POOL = "0x2222222222222222222222222222222222222222";
+const PROVIDER = "0x3333333333333333333333333333333333333333";
+const BUYER = "0x4444444444444444444444444444444444444444";
+const ZERO = "0x0000000000000000000000000000000000000000";
+
+function word(value) {
+  if (typeof value === "string") return `0x${"0".repeat(24)}${value.slice(2)}`;
+  return `0x${value.toString(16).padStart(64, "0")}`;
+}
+
+function callData(signature, args = []) {
+  const selector = Buffer.from(functionSelector(signature).slice(2), "hex");
+  const words = args.map((value) => Buffer.from(word(value).slice(2), "hex"));
+  return Uint8Array.from(Buffer.concat([selector, ...words]));
+}
+
+function call(transaction, code, dex, contractAddress, sender, calldata) {
+  return executeComInTransaction(transaction, code, new GasMeter(1_000_000n), {
+    dex,
     call: {
-      contractAddress: "0x1111111111111111111111111111111111111111",
-      sender: "0x2222222222222222222222222222222222222222",
-      origin: "0x2222222222222222222222222222222222222222",
+      contractAddress,
+      sender,
+      origin: sender,
       calldata,
     },
   });
+}
 
-  assert.equal(result.halted, true);
-  assert.equal(result.registers.ax, 1);
-  assert.equal(result.registers.flags & 1, 1);
-  assert.equal(result.returnData.length, 0);
-});
-
-test("compiled POOL COM is an explicit unsupported stub", async () => {
-  const code = await readFile(new URL("../../contracts/dex/POOL.COM", import.meta.url));
+test("the USDT contract mints through the exchange and reports the balance", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
   const state = new StateManager();
-  const pool = "0x3333333333333333333333333333333333333333";
-  const selector = Uint8Array.from(Buffer.from(functionSelector("initialize(address,address)").slice(2), "hex"));
-  const calldata = new Uint8Array(68);
-  calldata.set(selector, 0);
-
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting);
   const transaction = state.beginTransaction();
-  const result = executeComInTransaction(
+
+  const mint = call(
     transaction,
     code,
-    new GasMeter(100_000n),
-    {
-      call: {
-        contractAddress: pool,
-        sender: "0x6666666666666666666666666666666666666666",
-        origin: "0x6666666666666666666666666666666666666666",
-        calldata,
-      },
-    },
+    dex,
+    USDT,
+    PROVIDER,
+    callData("mint(address,uint256)", [PROVIDER, 10_000n]),
   );
-  transaction.commit();
+  assert.equal(mint.halted, true);
+  assert.equal(accounting.usdtBalanceOf(PROVIDER, transaction), 10_000n);
+  assert.equal(accounting.usdtTotalSupply(transaction), 10_000n);
 
-  assert.equal(result.halted, true);
-  assert.equal(result.registers.ax, 1);
-  assert.equal(result.registers.flags & 1, 1);
-  assert.equal(state.getAccount(pool).storage.size, 0);
+  const balance = call(transaction, code, dex, USDT, PROVIDER, callData("balanceOf(address)", [PROVIDER]));
+  assert.equal(Buffer.from(balance.returnData).toString("hex"), `${"0".repeat(60)}2710`);
+
+  const supply = call(transaction, code, dex, USDT, PROVIDER, callData("totalSupply()"));
+  assert.equal(Buffer.from(supply.returnData).toString("hex"), `${"0".repeat(60)}2710`);
+
+  const decimals = call(transaction, code, dex, USDT, PROVIDER, callData("decimals()"));
+  assert.equal(Buffer.from(decimals.returnData).toString("hex"), `${"0".repeat(62)}12`);
+
+  transaction.commit();
+});
+
+test("the POOL contract fills the pair, swaps and reports the reserves", async () => {
+  const code = await readFile(new URL("../../contracts/dex/POOL.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting);
+  const transaction = state.beginTransaction();
+  transaction.setBalance(PROVIDER, 1_000_000n);
+  transaction.setBalance(BUYER, 1_000n);
+  accounting.mintUsdt(PROVIDER, 5_000n, transaction);
+
+  call(transaction, code, dex, POOL, PROVIDER, callData("initialize(address,address)", [ZERO, USDT]));
+  call(
+    transaction,
+    code,
+    dex,
+    POOL,
+    PROVIDER,
+    callData("addLiquidity(uint256,uint256)", [1_000n, 5_000n]),
+  );
+  assert.deepEqual(accounting.getReserves(transaction), { reserve0: 1_000n, reserve1: 5_000n });
+
+  call(transaction, code, dex, POOL, BUYER, callData("swapExactBnbForUsdt(uint256)", [100n]));
+  assert.deepEqual(accounting.getReserves(transaction), { reserve0: 1_100n, reserve1: 4_547n });
+  assert.equal(accounting.usdtBalanceOf(BUYER, transaction), 453n);
+
+  const reserves = call(transaction, code, dex, POOL, BUYER, callData("getReserves()"));
+  assert.equal(reserves.returnData.length, 64);
+  assert.equal(
+    Buffer.from(reserves.returnData).toString("hex"),
+    `${"0".repeat(61)}44c${"0".repeat(60)}11c3`,
+  );
+
+  transaction.commit();
 });
