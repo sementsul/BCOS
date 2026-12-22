@@ -337,7 +337,17 @@ export async function deriveInboxState(
       cumulativeGasUsed: `0x${gasUsed.toString(16)}`,
       gasUsed: `0x${gasUsed.toString(16)}`,
       contractAddress: success ? contractAddress : null,
-      logs,
+      // An event carries the place of the block and the index of the event,
+      // the way a bot that follows a pool expects it.
+      logs: logs.map((log, index) => ({
+        ...(log as Record<string, unknown>),
+        blockHash,
+        blockNumber: `0x${logicalBlockNumber.toString(16)}`,
+        transactionHash: decoded.hash,
+        transactionIndex: "0x0",
+        logIndex: `0x${index.toString(16)}`,
+        removed: false,
+      })),
       status: `0x${receiptStatus}`,
       effectiveGasPrice: `0x${effectiveGasPrice.toString(16)}`,
     };

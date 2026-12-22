@@ -409,6 +409,12 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
     if (request.method === "eth_call" && (await isLogicalContract(request, env))) {
       return callLogicalContract(request, env);
     }
+    if (request.method === "eth_getLogs" && (await hasLogicalLogs(env))) {
+      return getLogicalLogs(request, env);
+    }
+    if (request.method === "eth_estimateGas" && (await isLogicalTransaction(request, env))) {
+      return estimateLogicalGas(request, env);
+    }
     return forwardToSettlement(request, env);
   }
   if (request.method === "eth_blockNumber") {
@@ -1030,6 +1036,149 @@ async function isLogicalContract(request: JsonRpcRequest, env: Env): Promise<boo
     "SELECT code FROM accounts WHERE address = ?",
   ).bind(parseAddress(callValue.to)).first<{ code: string }>();
   return (row?.code ?? "0x") !== "0x";
+}
+
+/**
+ * Whether the chain holds events at all. A bot that asks for the logs of
+ * the settlement chain still gets them from there.
+ */
+async function hasLogicalLogs(env: Env): Promise<boolean> {
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM derived_receipts",
+  ).first<{ total: number }>();
+  return (row?.total ?? 0) > 0;
+}
+
+/**
+ * Whether the transaction of an estimate names a contract of the logical
+ * chain. A transfer of the native asset is estimated here as well, because
+ * the account it names belongs to the chain.
+ */
+async function isLogicalTransaction(request: JsonRpcRequest, env: Env): Promise<boolean> {
+  const [transaction] = getPositionalParams(request.params, 2);
+  if (!isRecord(transaction)) return false;
+  if (transaction.to === undefined || transaction.to === null) return false;
+  const row = await env.DB.prepare(
+    "SELECT code FROM accounts WHERE address = ?",
+  ).bind(parseAddress(transaction.to)).first<{ code: string }>();
+  return row !== null;
+}
+
+/**
+ * The events of the logical chain, read from the derived receipts.
+ */
+async function getLogicalLogs(request: JsonRpcRequest, env: Env): Promise<unknown> {
+  const params = Array.isArray(request.params) ? request.params : [];
+  const filter = isRecord(params[0]) ? params[0] : {};
+  const head = Number(await env.DB.prepare(
+    "SELECT logical_block_number FROM derived_state_meta WHERE id = 1",
+  ).first<{ logical_block_number: number }>().then((row) => row?.logical_block_number ?? 0));
+  const fromBlock = parseBlockTag(filter.fromBlock, 0);
+  const toBlock = parseBlockTag(filter.toBlock, head);
+  const address = filter.address === undefined
+    ? undefined
+    : parseAddress(filter.address).toLowerCase();
+  const topics = Array.isArray(filter.topics) ? filter.topics : undefined;
+
+  const rows = await env.DB.prepare(
+    `SELECT receipt_json FROM derived_receipts
+     WHERE block_number >= ? AND block_number <= ?
+     ORDER BY block_number ASC`,
+  ).bind(fromBlock, toBlock).all<{ receipt_json: string }>();
+  const logs: unknown[] = [];
+  for (const row of rows.results) {
+    const receipt = parseStoredEventData(row.receipt_json);
+    const receiptLogs = isRecord(receipt) && Array.isArray(receipt.logs) ? receipt.logs : [];
+    for (const log of receiptLogs) {
+      if (!isRecord(log)) continue;
+      if (address !== undefined && String(log.address).toLowerCase() !== address) continue;
+      if (topics !== undefined && !matchesTopics(log.topics, topics)) continue;
+      logs.push(log);
+    }
+  }
+  return logs;
+}
+
+/**
+ * Whether the topics of an event match the filter of a request. A filter
+ * holds one entry per topic: a value, or a list of values, and null leaves
+ * the topic open.
+ */
+function matchesTopics(eventTopics: unknown, filter: unknown[]): boolean {
+  if (!Array.isArray(eventTopics)) return false;
+  for (let index = 0; index < filter.length; index += 1) {
+    const wanted = filter[index];
+    if (wanted === null || wanted === undefined) continue;
+    const actual = eventTopics[index];
+    if (actual === undefined) return false;
+    if (Array.isArray(wanted)) {
+      if (!wanted.some((value) => String(value).toLowerCase() === String(actual).toLowerCase())) {
+        return false;
+      }
+    } else if (String(wanted).toLowerCase() !== String(actual).toLowerCase()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseBlockTag(value: unknown, fallback: number): number {
+  if (value === undefined || value === null) return fallback;
+  if (value === "latest" || value === "pending" || value === "safe" || value === "finalized") {
+    return fallback;
+  }
+  if (value === "earliest") return 0;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === "string" && /^0x[0-9a-fA-F]+$/.test(value)) {
+    return Number(BigInt(value));
+  }
+  throw new RpcFailure(-32602, "The block number of a filter must be a quantity.");
+}
+
+/**
+ * The gas of a transaction of the logical chain: the intrinsic gas and the
+ * gas of the program that runs.
+ */
+async function estimateLogicalGas(request: JsonRpcRequest, env: Env): Promise<string> {
+  const [transaction] = getPositionalParams(request.params, 2);
+  if (!isRecord(transaction)) {
+    throw new RpcFailure(-32602, "The transaction must be an object.");
+  }
+  const to = transaction.to === undefined || transaction.to === null
+    ? null
+    : parseAddress(transaction.to);
+  const data = parseHexBytes(transaction.data ?? transaction.input ?? "0x", "data");
+  const from = transaction.from === undefined
+    ? "0x0000000000000000000000000000000000000000"
+    : parseAddress(transaction.from);
+  const value = transaction.value === undefined
+    ? 0n
+    : parseHexQuantity(transaction.value, "value");
+  const { state, dex } = await loadDerivedState(env.DB, env.BCOS_DEX_ADDRESSES);
+  const root = state.beginTransaction();
+  let intrinsicGas = to === null ? 53_000n : 21_000n;
+  for (const byte of data) intrinsicGas += byte === 0 ? 4n : 16n;
+  if (to === null) {
+    return toHexQuantity(intrinsicGas + BigInt(data.length) * 200n);
+  }
+  const code = root.getCode(to);
+  if (code.length === 0) {
+    return toHexQuantity(intrinsicGas);
+  }
+  const gas = new GasMeter(10_000_000n);
+  executeComInTransaction(root, code, gas, {
+    dex,
+    call: {
+      calldata: data,
+      contractAddress: to,
+      sender: from,
+      origin: from,
+      value,
+      blockNumber: 0n,
+      timestamp: 0n,
+    },
+  });
+  return toHexQuantity(intrinsicGas + gas.used);
 }
 
 /**

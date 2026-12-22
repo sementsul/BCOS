@@ -1,0 +1,29 @@
+{
+  "name": "BCOS",
+  "chain": "8086",
+  "icon": "https://sementsul.github.io/BCOS/icon.png",
+  "rpc": [
+    "https://8086.sementsulms.workers.dev"
+  ],
+  "features": [
+    "eth_getLogs"
+  ],
+  "faucets": [],
+  "nativeCurrency": {
+    "name": "BNB",
+    "symbol": "BNB",
+    "decimals": 18
+  },
+  "infoURL": "https://sementsul.github.io/BCOS/",
+  "shortName": "bcos",
+  "chainId": 8086,
+  "networkId": 8086,
+  "slip44": 714,
+  "explorers": [
+    {
+      "name": "BCOS",
+      "url": "https://sementsul.github.io/BCOS/rpc.html",
+      "standard": "none"
+    }
+  ]
+}

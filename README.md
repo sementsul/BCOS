@@ -59,6 +59,54 @@ The RPC listens only on `127.0.0.1:8545` from the host and uses an ephemeral in-
 See [`node/README.md`](node/README.md) for source-audit findings, architecture constraints, and the staged roadmap.
 See [`DEPLOYMENT.md`](DEPLOYMENT.md) for BSC Testnet inbox deployment and current RPC limitations.
 
+## The pool
+
+The exchange of chain 8086 is live on the public endpoint
+`https://8086.sementsulms.workers.dev` ✓. The balances, the allowances, the
+reserves and the shares live in the state of the chain; the two programs are
+the doors to that accounting, through `INT 60h` with `AH=0Dh` ✓.
+
+| Contract | Address |
+| --- | --- |
+| `USDT.COM` | `0x2d18185df25D7C429127e8Fa45169298aAD09DD2` |
+| `POOL.COM` | `0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295` |
+| Pair | BNB and USDT, 0.06 BNB and 16.675004168751042188 USDT |
+
+The numbers below were measured against the public endpoint with
+[`chain/scripts/dex-benchmark.mjs`](chain/scripts/dex-benchmark.mjs) ✓:
+
+| Measurement | Value |
+| --- | --- |
+| `USDT.COM`, bytes | 318 |
+| `POOL.COM`, bytes | 201 |
+| `getReserves()`, gas | 23,192 |
+| `balanceOf(address)`, gas | 21,513 |
+| `swapExactBnbForUsdt(uint256)`, gas | 23,354 |
+| A swap at 0.05 gwei, BNB | 0.0000011677 |
+
+A swap of a Solidity pair costs about 120 thousand gas, so the program is
+five times cheaper to run; on a settlement chain with a low gas price the
+difference in money is small, and the real gain is that the execution is
+counted in instructions and always the same ✓.
+
+A bot reads the pool with the standard calls of a pool: `getReserves()`,
+`balanceOf(address)` and `totalSupply()` ✓, and it follows the events
+`Swap` and `Sync` ✓ with `eth_getLogs` ✓.
+
+```javascript
+// Twenty lines: read the reserves of the pool of chain 8086.
+const RPC = "https://8086.sementsulms.workers.dev";
+const POOL = "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295";
+const call = async (data) => (await (await fetch(RPC, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: POOL, data }, "latest"] }),
+})).json()).result;
+const reserves = await call("0x0902f1ac");          // getReserves()
+const [bnb, usdt] = [0, 1].map((i) => BigInt(reserves.slice(2 + i * 64, 66 + i * 64)));
+console.log("BNB", bnb, "USDT", usdt);
+```
+
 ## Machine-readable surface
 
 - [`AGENTS.md`](AGENTS.md) — operating instructions for coding agents and bots.
@@ -68,6 +116,8 @@ See [`DEPLOYMENT.md`](DEPLOYMENT.md) for BSC Testnet inbox deployment and curren
 - [`spec/envelope.schema.json`](spec/envelope.schema.json) — signed envelope schema.
 - [`spec/bridge-message.schema.json`](spec/bridge-message.schema.json) — bridge message schema.
 - [`spec/eip155-8086.json`](spec/eip155-8086.json) — chain-list entry template.
+- [`deployments/chain.json`](deployments/chain.json) — the chain-list entry of the live network.
+- [`deployments/deployments.json`](deployments/deployments.json) — the contracts of the live network with their blocks.
 - [`examples/counter-com/`](examples/counter-com/) — assembler source and a compiled `.COM`.
 - [`examples/arb-bot/`](examples/arb-bot/) — reference bot that reads pool reserves over RPC.
 

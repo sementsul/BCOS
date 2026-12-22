@@ -1,0 +1,37 @@
+{
+  "version": "1",
+  "mainnet": {
+    "8086": {
+      "factory": "0x0000000000000000000000000000000000000000",
+      "pool": {
+        "address": {
+          "BNB/USDT": "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295"
+        },
+        "deployBlock": {
+          "BNB/USDT": 2
+        }
+      },
+      "tokens": {
+        "USDT": {
+          "address": "0x2d18185df25D7C429127e8Fa45169298aAD09DD2",
+          "decimals": 18,
+          "symbol": "USDT",
+          "name": "BCOS USDT",
+          "deployBlock": 1
+        }
+      }
+    }
+  },
+  "settlement": {
+    "chainId": 56,
+    "network": "BNB Smart Chain",
+    "inbox": "0x7678891dabd35E3ce41814702DA2AcFF49accF8C",
+    "manifest": "0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5",
+    "bridge": "0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE",
+    "multisig": "0x5A44f92e65f7a3bC9F14261d755249D29E9A544D",
+    "artifactBlocks": {
+      "USDT.COM": 140818154,
+      "POOL.COM": 140818165
+    }
+  }
+}
