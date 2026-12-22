@@ -71,7 +71,7 @@ the doors to that accounting, through `INT 60h` with `AH=0Dh` ✓.
 | `USDT.COM` | `0x2d18185df25D7C429127e8Fa45169298aAD09DD2` |
 | `POOL.COM` | `0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295` |
 | `ROUTER.COM` | `0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384` |
-| Pair | BNB and USDT, 0.06 BNB and 16.675004168751042188 USDT |
+| Pair | BNB and USDT, 0.059996412809078469 BNB and 16.676004168751042188 USDT |
 
 The numbers below were measured against the public endpoint with
 [`chain/scripts/dex-benchmark.mjs`](chain/scripts/dex-benchmark.mjs) ✓:
@@ -148,6 +148,7 @@ console.log("BNB", bnb, "USDT", usdt);
 - [`examples/arb-bot/`](examples/arb-bot/) — reference bot that reads pool reserves over RPC.
 - [`examples/viem-chain.mjs`](examples/viem-chain.mjs) — the `bcos` chain definition for viem and wagmi.
 - [`examples/raw-swap.mjs`](examples/raw-swap.mjs) — both swap directions quoted and estimated from the live endpoint in twenty lines.
+- [`examples/send-swap.mjs`](examples/send-swap.mjs) — signs a swap in a wallet and submits it through `eth_sendRawTransaction`.
 - [`chain/scripts/relay-raw-transactions.mjs`](chain/scripts/relay-raw-transactions.mjs) — the relayer that drains the queue of `eth_sendRawTransaction` into the BSC inbox.
 - [`chain/scripts/publish-router-mainnet.mjs`](chain/scripts/publish-router-mainnet.mjs) — publishes `ROUTER@1.0.0` and deploys `ROUTER.COM`.
 

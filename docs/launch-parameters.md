@@ -112,15 +112,17 @@ doors to that accounting through the system call `INT 60h AH=0Dh`.
 | `POOL.COM` | `0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295` |
 | `MULTICALL.COM` | `0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50` |
 | `ROUTER.COM` | `0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384` |
-| Reserves after the swap | 0.06 BNB and 16.675004168751042188 USDT |
-| Balance of the owner | 3.324995831248957812 USDT |
+| Reserves after the swap and the reverse swap | 0.059996412809078469 BNB and 16.676004168751042188 USDT |
+| Balance of the owner | 3.323995831248957812 USDT |
 
 The pool is published on the settlement chain: the programs as artifacts of
-the inbox and nine signed envelopes of its history as transactions of the
+the inbox and twelve signed envelopes of its history as transactions of the
 inbox (the two deployments, the mint, the initialize, the addLiquidity, the
-swap, the MULTICALL deployment, a native transfer and the ROUTER deployment),
-all signed for chain 32902. The mirror of the chain replays those envelopes,
-so the public endpoint shows the same pool as the local node.
+swap, the MULTICALL deployment, a native transfer, the ROUTER deployment, a
+native transfer used to test the queue, a transfer signed from the fee methods
+and a reverse swap through the router), all signed for chain 32902. The
+mirror of the chain replays those envelopes, so the public endpoint shows the
+same pool as the local node.
 
 The pool program is `POOL@1.1.0` (327 bytes); `POOL@1.0.0` (201 bytes) is
 still published under its old artifact ID and must not be republished.

@@ -65,7 +65,10 @@
         { "nonce": 5, "logicalHash": "0xb6ef38adf3a3055e9b79c231a5051d92f162f878739a986b4b8a576e02114f6a", "bscBlock": 140863922 },
         { "nonce": 6, "logicalHash": "0x67929d01890eec11d4ae9c4e940c43d6742a300dbb1651f2e79204d40aceef96", "bscBlock": 140863934 },
         { "nonce": 7, "logicalHash": "0x6c83cbe8b9fac8c340b1b0b0286b223458d75d714f1e538e42b590784a34676a", "bscBlock": 140869517 },
-        { "nonce": 8, "logicalHash": "0x858941bb7fc6d01c3a3f57303c8e9b1b7a9b406c45ac1cb048d9cd692df3b5d2", "bscBlock": 140880858 }
+        { "nonce": 8, "logicalHash": "0x858941bb7fc6d01c3a3f57303c8e9b1b7a9b406c45ac1cb048d9cd692df3b5d2", "bscBlock": 140880858 },
+        { "nonce": 9, "logicalHash": "0x1f97e0337fe2ab24f2bba8de6bfb1d1439f9433fc7d441f3b587ea69fc4e0f4f", "bscBlock": 140885155 },
+        { "nonce": 10, "logicalHash": "0xbb02680563c5b322317d729bbdb4b9c7ba869501a08853ac3675e8c8eb6155bb", "bscBlock": 140887709 },
+        { "nonce": 11, "logicalHash": "0xa05404c07bef009bf3b7c2fcc7b14c475a309b240c2dd0e9ed5c6f5e6af47f86", "bscBlock": 140891478 }
       ]
     }
   }
