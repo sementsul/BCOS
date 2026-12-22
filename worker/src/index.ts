@@ -1,5 +1,6 @@
 import {
   DosCpu,
+  executeComInTransaction,
   GasMeter,
   loadComProgram,
   MAX_COM_PROGRAM_SIZE,
@@ -10,7 +11,7 @@ import {
   ZERO_STORAGE_WORD,
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
-import { deriveInboxState, parseLogicalSigners } from "./state-executor.js";
+import { deriveInboxState, loadDerivedState, parseLogicalSigners } from "./state-executor.js";
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_GAS_LIMIT = 100_000n;
@@ -403,6 +404,11 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
     return toHexQuantity(BigInt(logicalChainId));
   }
   if (SETTLEMENT_METHODS.has(request.method)) {
+    // A call to a contract of the logical chain is served here; a call to a
+    // contract of the settlement chain, such as the inbox, goes there.
+    if (request.method === "eth_call" && (await isLogicalContract(request, env))) {
+      return callLogicalContract(request, env);
+    }
     return forwardToSettlement(request, env);
   }
   if (request.method === "eth_blockNumber") {
@@ -1011,6 +1017,56 @@ function bytesToHex(bytes: Uint8Array): string {
   let output = "0x";
   for (const byte of bytes) output += byte.toString(16).padStart(2, "0");
   return output;
+}
+
+/**
+ * Whether the target of a call is a contract of the logical chain, which the
+ * derived state holds, rather than a contract of the settlement chain.
+ */
+async function isLogicalContract(request: JsonRpcRequest, env: Env): Promise<boolean> {
+  const [callValue] = getPositionalParams(request.params, 2);
+  if (!isRecord(callValue)) return false;
+  const row = await env.DB.prepare(
+    "SELECT code FROM accounts WHERE address = ?",
+  ).bind(parseAddress(callValue.to)).first<{ code: string }>();
+  return (row?.code ?? "0x") !== "0x";
+}
+
+/**
+ * Runs a call against the state that the derived tables hold, so a wallet
+ * reads the same balances, storage and reserves as the chain.
+ */
+async function callLogicalContract(request: JsonRpcRequest, env: Env): Promise<string> {
+  const [callValue] = getPositionalParams(request.params, 2);
+  if (!isRecord(callValue)) {
+    throw new RpcFailure(-32602, "The call transaction must be an object.");
+  }
+  const to = parseAddress(callValue.to);
+  const from = callValue.from === undefined
+    ? "0x0000000000000000000000000000000000000000"
+    : parseAddress(callValue.from);
+  const data = parseHexBytes(callValue.data ?? callValue.input ?? "0x", "data");
+  const value = callValue.value === undefined
+    ? 0n
+    : parseHexQuantity(callValue.value, "value");
+  const { state, dex } = await loadDerivedState(env.DB, env.BCOS_DEX_ADDRESSES);
+  const transaction = state.beginTransaction();
+  const code = transaction.getCode(to);
+  if (code.length === 0) return "0x";
+  const gas = new GasMeter(10_000_000n);
+  const result = executeComInTransaction(transaction, code, gas, {
+    dex,
+    call: {
+      calldata: data,
+      contractAddress: to,
+      sender: from,
+      origin: from,
+      value,
+      blockNumber: 0n,
+      timestamp: 0n,
+    },
+  });
+  return `0x${Buffer.from(result.returnData ?? new Uint8Array()).toString("hex")}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

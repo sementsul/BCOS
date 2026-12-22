@@ -10,6 +10,7 @@ import {
   StateManager,
   TransactionDecodeError,
 } from "bcos-rpc-node";
+import type { DexRuntime } from "bcos-rpc-node";
 import type { D1Database, D1PreparedStatement } from "./indexer.js";
 
 const BASE_FEE = 1_000_000_000n;
@@ -57,13 +58,54 @@ export interface DerivedStateResult {
  * the chain. Without the addresses the worker has no exchange, and a
  * contract of the pool cannot reach it.
  */
-function createDexRuntimeForState(state: StateManager, value: string | undefined) {
+export function createDexRuntimeForState(
+  state: StateManager,
+  value: string | undefined,
+): DexRuntime | undefined {
   if (value === undefined) return undefined;
   const parts = value.split(",").map((part) => part.trim()).filter((part) => part.length > 0);
   if (parts.length !== 2) {
     throw new Error("BCOS_DEX_ADDRESSES must hold the address of the token and the address of the pool.");
   }
   return createDexRuntime(new BcosDex(state, normalizeAddress(parts[0]!), normalizeAddress(parts[1]!)));
+}
+
+/**
+ * The state of the chain as the derived tables hold it. A read only call
+ * runs against it, so a wallet sees the same balances, the same storage and
+ * the same reserves that the chain holds.
+ */
+export async function loadDerivedState(
+  db: D1Database,
+  dexAddressesValue?: string,
+): Promise<{ state: StateManager; dex: ReturnType<typeof createDexRuntimeForState> }> {
+  const [accountRows, storageRows] = await Promise.all([
+    db.prepare("SELECT address, balance, nonce, code FROM accounts")
+      .all<AccountRow>()
+      .then((result) => result.results),
+    db.prepare("SELECT address, slot, value FROM contract_storage")
+      .all<StorageRow>()
+      .then((result) => result.results),
+  ]);
+
+  const state = new StateManager();
+  const dex = createDexRuntimeForState(state, dexAddressesValue);
+  const setup = state.beginTransaction();
+  for (const account of accountRows) {
+    const address = normalizeAddress(account.address);
+    setup.setBalance(address, parseDatabaseUint(account.balance, "balance"));
+    setup.setNonce(address, parseDatabaseUint(account.nonce, "nonce"));
+    setup.setCode(address, parseHexBytes(account.code, "account code"));
+  }
+  for (const storage of storageRows) {
+    setup.setStorage(
+      normalizeAddress(storage.address),
+      normalizeHexWord(storage.slot, "storage slot"),
+      normalizeHexWord(storage.value, "storage value"),
+    );
+  }
+  setup.commit();
+  return { state, dex };
 }
 
 /**

@@ -138,6 +138,7 @@
       <tr><td><code>AH=0Ah</code></td><td>Emit an event</td></tr>
       <tr><td><code>AH=0Bh</code></td><td>Arithmetic over 256 bit values</td></tr>
       <tr><td><code>AH=0Ch</code></td><td>The chain ID, <code>0x8086</code></td></tr>
+      <tr><td><code>AH=0Dh</code></td><td>The accounting of the exchange: the balances, the allowances, the reserves and the shares</td></tr>
     </table>
     <p class="note">
       Three traps of a COM file are worth knowing before writing a contract: the
@@ -145,6 +146,31 @@
       8086 has no near conditional jump, because the two byte opcode
       <code>0F</code> is <code>POP CS</code>; and it has no double word form
       either.
+    </p>
+  </section>
+
+  <section>
+    <h2>The pool</h2>
+    <p>
+      The exchange of chain 8086 is a pair of DOS programs. The balances, the
+      allowances, the reserves and the shares are kept in the state of the
+      chain; the programs are the doors to that accounting, through
+      <code>INT 60h</code> with <code>AH=0Dh</code>. A swap takes 0.3% of its
+      input, the first provider locks the minimum liquidity of the pair, and
+      the events <code>Mint</code>, <code>Swap</code>, <code>Sync</code> and
+      <code>Burn</code> carry the change.
+    </p>
+    <table>
+      <tr><th>Item</th><th>Value</th></tr>
+      <tr><td><code>USDT.COM</code></td><td><code>0x2d18185df25D7C429127e8Fa45169298aAD09DD2</code></td></tr>
+      <tr><td><code>POOL.COM</code></td><td><code>0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295</code></td></tr>
+      <tr><td>Reserves</td><td>0.06 BNB and 16.675004168751042188 USDT</td></tr>
+    </table>
+    <p>
+      The programs are published on the settlement chain as artifacts and
+      their history as signed envelopes, and the public endpoint derives the
+      pair from them. A wallet that talks to chain 8086 reads the same state
+      that the chain holds.
     </p>
   </section>
 

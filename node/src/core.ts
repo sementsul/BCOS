@@ -30,6 +30,7 @@ export {
   INT60_GAS,
 } from "./int60.js";
 export type {
+  DexRuntime,
   EvmLog,
   Int60ExecutionContext,
   NestedContractCall,

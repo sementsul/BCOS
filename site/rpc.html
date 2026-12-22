@@ -40,6 +40,17 @@
       </tr>
     </table>
     <p class="note">
+      The endpoint serves the logical chain: the accounts, the storage and the
+      contracts of chain 8086, including <code>eth_call</code> against a
+      contract of the chain. A call to a contract of the settlement chain,
+      such as the inbox, is passed on to BNB Smart Chain.
+    </p>
+    <table>
+      <tr><th>Contract of chain 8086</th><th>Address</th></tr>
+      <tr><td><code>USDT.COM</code></td><td><code>0x2d18185df25D7C429127e8Fa45169298aAD09DD2</code></td></tr>
+      <tr><td><code>POOL.COM</code></td><td><code>0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295</code></td></tr>
+    </table>
+    <p class="note">
       Add a row to the table above for every endpoint that serves chain 8086.
       Keep the addresses of the settlement chain in the table below.
     </p>

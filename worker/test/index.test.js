@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
+import { keccak256Hex } from "bcos-rpc-node";
 import { handleRequest } from "../dist/index.js";
 
 function createEnv(accounts = new Map(), storage = new Map(), inboxTransactions = new Map()) {
@@ -27,6 +29,26 @@ function createEnv(accounts = new Map(), storage = new Map(), inboxTransactions 
           }
           if (query === "SELECT value FROM contract_storage WHERE address = ? AND slot = ?") {
             return storage.get(`${this.values[0]}:${this.values[1]}`) ?? null;
+          }
+          throw new Error(`Unexpected SQL in Worker test: ${query}`);
+        },
+        async all() {
+          if (query.includes("FROM accounts")) {
+            return {
+              results: Array.from(accounts.entries()).map(([address, account]) => ({ address, ...account })),
+            };
+          }
+          if (query.includes("FROM contract_storage")) {
+            const results = [];
+            for (const [key, value] of storage.entries()) {
+              const separator = key.lastIndexOf(":");
+              results.push({
+                address: key.slice(0, separator),
+                slot: key.slice(separator + 1),
+                value: value.value,
+              });
+            }
+            return { results };
           }
           throw new Error(`Unexpected SQL in Worker test: ${query}`);
         },
@@ -111,6 +133,31 @@ test("Worker serves read-only Ethereum account methods from D1", async () => {
       result: call.result,
     });
   }
+});
+
+test("Worker serves a call to a contract of the logical chain", async () => {
+  const pool = "0x2222222222222222222222222222222222222222";
+  const usdt = "0x1111111111111111111111111111111111111111";
+  const code = `0x${(await readFile(new URL("../../contracts/dex/POOL.COM", import.meta.url))).toString("hex")}`;
+  const slot = (label) => keccak256Hex(new TextEncoder().encode(label));
+  const word = (value) => value.toString(16).padStart(64, "0");
+  const accounts = new Map([[pool, { balance: "0", nonce: "0", code }]]);
+  const storage = new Map([
+    [`${pool}:${slot("RESERVE0")}`, { value: `0x${word(1000n)}` }],
+    [`${pool}:${slot("RESERVE1")}`, { value: `0x${word(2000n)}` }],
+  ]);
+  const env = { ...createEnv(accounts, storage), BCOS_DEX_ADDRESSES: `${usdt},${pool}` };
+
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_call",
+    params: [{ to: pool, data: "0x0902f1ac" }, "latest"],
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  // The answer of getReserves(): the two reserves, as they stand in the state.
+  assert.equal(body.result, `0x${word(1000n)}${word(2000n)}`);
 });
 
 test("Worker runs the portable COM subset and rejects unsupported EVM calls", async () => {

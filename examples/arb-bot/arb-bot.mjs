@@ -18,6 +18,7 @@
 
 const RESERVE0_SLOT = process.env.BCOS_RESERVE0_SLOT ?? "";
 const RESERVE1_SLOT = process.env.BCOS_RESERVE1_SLOT ?? "";
+const GET_RESERVES_SELECTOR = "0x0902f1ac";
 const AMM_FEE_NUMERATOR = 997n;
 const AMM_FEE_DENOMINATOR = 1000n;
 
@@ -74,6 +75,32 @@ function getAmountOut(amountIn, reserveIn, reserveOut) {
   return numerator / denominator;
 }
 
+/**
+ * Reads the reserves of a pool. The call getReserves() is the one every
+ * Uniswap shaped pool answers, and the contract of the pool of chain 8086
+ * answers it as well. When the pool does not answer the call, the two
+ * storage slots are read instead.
+ */
+async function readReserves(rpcUrl, pool, reserve0Slot, reserve1Slot) {
+  try {
+    const answer = await rpc(rpcUrl, "eth_call", [
+      { to: pool, data: GET_RESERVES_SELECTOR },
+      "latest",
+    ]);
+    if (typeof answer === "string" && answer.length === 2 + 128) {
+      const reserve0 = BigInt(`0x${answer.slice(2, 66)}`);
+      const reserve1 = BigInt(`0x${answer.slice(66, 130)}`);
+      return [reserve0, reserve1];
+    }
+  } catch {
+    // The pool does not answer the call; the slots are read below.
+  }
+  return Promise.all([
+    readStorage(rpcUrl, pool, reserve0Slot),
+    readStorage(rpcUrl, pool, reserve1Slot),
+  ]);
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   // The environment variables override the default low slots, so the example
@@ -86,10 +113,12 @@ async function main() {
     throw new Error(`Unexpected BCOS chain ID: ${chainId}. Expected 0x1f96.`);
   }
 
-  const [reserveA, reserveB] = await Promise.all([
-    readStorage(options.rpc, options.pool, reserve0Slot),
-    readStorage(options.rpc, options.pool, reserve1Slot),
-  ]);
+  const [reserveA, reserveB] = await readReserves(
+    options.rpc,
+    options.pool,
+    reserve0Slot,
+    reserve1Slot,
+  );
   const localOut = getAmountOut(options.amount, reserveA, reserveB);
   const profit = localOut - options.externalOut;
 
