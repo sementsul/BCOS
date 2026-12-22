@@ -10,9 +10,9 @@ async function main() {
     bscTestnet: 97n,
     bscMainnet: 56n,
     baseSepolia: 84532n,
-    hardhat: 8086n,
+    hardhat: 32902n,
     localhost: 31337n,
-    bcosLocal: 8086n,
+    bcosLocal: 32902n,
   };
   const expectedChainId = expectedChainIds[network.name];
   if (expectedChainId === undefined) {
@@ -52,15 +52,15 @@ async function main() {
     // taken from the network itself, so that a bridge can never claim a
     // chain it does not live on.
     localChainId: Number(actualNetwork.chainId),
-    remoteChainId: Number(process.env.BRIDGE_REMOTE_CHAIN_ID ?? 8086),
+    remoteChainId: Number(process.env.BRIDGE_REMOTE_CHAIN_ID ?? 32902),
     localToken: process.env.BRIDGE_LOCAL_TOKEN,
     remoteToken: process.env.BRIDGE_REMOTE_TOKEN,
     finalityConfirmations: Number(process.env.BRIDGE_FINALITY_CONFIRMATIONS ?? 15),
   });
 
   console.log(`Network: ${network.name} (chain ID ${actualNetwork.chainId})`);
-  console.log(`DosInbox: ${deployed.inbox}`);
-  console.log(`NetworkManifest: ${deployed.manifest}`);
+  if (deployed.inbox !== undefined) console.log(`DosInbox: ${deployed.inbox}`);
+  if (deployed.manifest !== undefined) console.log(`NetworkManifest: ${deployed.manifest}`);
   if (deployed.bridge !== null) {
     console.log(`BcosBridge: ${deployed.bridge}`);
     console.log(`Bridge local token: ${deployed.bridgeToken}`);

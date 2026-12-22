@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BCOS — chain 8086</title>
+<title>BCOS — chain 32902</title>
 <meta name="description" content="BCOS is a deterministic network whose contracts are DOS .COM programs, settled on BNB Smart Chain.">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -19,14 +19,14 @@
 
 <div class="wrap">
   <div class="hero">
-    <span class="badge">chain ID 0x1f96 · 8086 · settlement: BNB Smart Chain</span>
+    <span class="badge">chain ID 0x8086 · 32902 · settlement: BNB Smart Chain</span>
     <h1>A network whose contracts are <em>DOS .COM programs</em>.</h1>
     <p class="lead">
       BCOS executes DOS programs, not EVM bytecode. A contract is a real
       <code>.COM</code> file, loaded at <code>PSP:0100</code>, that reaches the
       network through <code>INT 60h</code>. The settlement layer is BNB Smart
       Chain: the transactions of the logical chain are carried there, and the
-      state of chain 8086 is derived from them.
+      state of chain 32902 is derived from them.
     </p>
     <div class="grid">
       <div class="card">
@@ -37,7 +37,7 @@
       </div>
       <div class="card">
         <h3>A wallet that reads it</h3>
-        <p>The RPC surface is Ethereum shaped. A wallet connects to chain 8086,
+        <p>The RPC surface is Ethereum shaped. A wallet connects to chain 32902,
         signs a transaction, and the settlement chain carries it.</p>
       </div>
       <div class="card">
@@ -54,7 +54,7 @@
     <ol class="steps">
       <li>
         <div>
-          <strong>The contract runs on chain 8086</strong>
+          <strong>The contract runs on chain 32902</strong>
           <p>A DOS program is loaded into the program segment prefix and calls
           the network. It reads the execution context, locks what the call
           carries and announces the result with an event.</p>
@@ -64,7 +64,7 @@
         <div>
           <strong>The signed envelope is carried by BSC</strong>
           <p>The logical transaction is signed the way a wallet signs, with
-          the chain ID 8086, and handed to the inbox on the settlement chain.
+          the chain ID 32902, and handed to the inbox on the settlement chain.
           The logical chain has no ledger of its own: it is derived from
           those transactions.</p>
         </div>
@@ -113,7 +113,7 @@
       <tr><th>Contract</th><th>Address</th><th>Role</th></tr>
       <tr><td>Inbox</td><td><code>0x7678891dabd35E3ce41814702DA2AcFF49accF8C</code></td><td>Carries the signed envelopes of the logical chain and publishes the base image</td></tr>
       <tr><td>Manifest</td><td><code>0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5</code></td><td>Names the image and the contracts of a network version</td></tr>
-      <tr><td>Bridge</td><td><code>0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE</code></td><td>Anchors finalized blocks of the opposite chain and releases the value</td></tr>
+      <tr><td>Bridge</td><td><code>0xe1cd45eCC8FE2495BaDB3A0385C90E6af44fCfdB</code></td><td>Anchors finalized blocks of the opposite chain and releases the value</td></tr>
       <tr><td>Multisig</td><td><code>0x5A44f92e65f7a3bC9F14261d755249D29E9A544D</code></td><td>Owns the bridge and publishes the manifest, two of three signers</td></tr>
     </table>
   </section>
@@ -137,7 +137,7 @@
       <tr><td><code>AH=09h</code></td><td>Call another contract</td></tr>
       <tr><td><code>AH=0Ah</code></td><td>Emit an event</td></tr>
       <tr><td><code>AH=0Bh</code></td><td>Arithmetic over 256 bit values</td></tr>
-      <tr><td><code>AH=0Ch</code></td><td>The chain ID, <code>0x8086</code></td></tr>
+      <tr><td><code>AH=0Ch</code></td><td>The chain ID, <code>0x8086</code> (32902)</td></tr>
       <tr><td><code>AH=0Dh</code></td><td>The accounting of the exchange: the balances, the allowances, the reserves and the shares</td></tr>
     </table>
     <p class="note">
@@ -152,7 +152,7 @@
   <section>
     <h2>The pool</h2>
     <p>
-      The exchange of chain 8086 is a pair of DOS programs. The balances, the
+      The exchange of chain 32902 is a pair of DOS programs. The balances, the
       allowances, the reserves and the shares are kept in the state of the
       chain; the programs are the doors to that accounting, through
       <code>INT 60h</code> with <code>AH=0Dh</code>. A swap takes 0.3% of its
@@ -164,12 +164,23 @@
       <tr><th>Item</th><th>Value</th></tr>
       <tr><td><code>USDT.COM</code></td><td><code>0x2d18185df25D7C429127e8Fa45169298aAD09DD2</code></td></tr>
       <tr><td><code>POOL.COM</code></td><td><code>0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295</code></td></tr>
+      <tr><td><code>MULTICALL.COM</code></td><td><code>0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50</code></td></tr>
+      <tr><td><code>ROUTER.COM</code></td><td><code>0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384</code></td></tr>
       <tr><td>Reserves</td><td>0.06 BNB and 16.675004168751042188 USDT</td></tr>
     </table>
     <p>
+      A bot reads the pair through the standard calls of a pool
+      (<code>getReserves()</code>, <code>balanceOf(address)</code>,
+      <code>totalSupply()</code>, <code>token0()</code>, <code>token1()</code> and
+      <code>slot0()</code>) and follows the events <code>Swap</code>,
+      <code>Sync</code>, <code>Mint</code> and <code>Burn</code> with
+      <code>eth_getLogs</code> or with a WebSocket subscription:
+      <code>wss://8086.sementsulms.workers.dev/ws</code>.
+    </p>
+    <p>
       The programs are published on the settlement chain as artifacts and
       their history as signed envelopes, and the public endpoint derives the
-      pair from them. A wallet that talks to chain 8086 reads the same state
+      pair from them. A wallet that talks to chain 32902 reads the same state
       that the chain holds.
     </p>
   </section>
@@ -186,7 +197,7 @@
     </p>
     <table>
       <tr><th>Parameter</th><th>Value</th></tr>
-      <tr><td>Chain pair</td><td><code>56</code> (BNB Smart Chain) to <code>8086</code> (BCOS)</td></tr>
+      <tr><td>Chain pair</td><td><code>56</code> (BNB Smart Chain) to <code>32902</code> (BCOS)</td></tr>
       <tr><td>Threshold</td><td>Two of three validator signatures</td></tr>
       <tr><td>Finality</td><td>15 blocks</td></tr>
       <tr><td>Asset</td><td>The native asset on both sides</td></tr>

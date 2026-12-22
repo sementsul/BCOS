@@ -23,7 +23,7 @@ Deno.serve(async (request) => {
   }
   const payload = await request.json();
   const result = await handleJsonRpcPayload(payload, {
-    chainId: 8086n,
+    chainId: 32902n,
     engineJwtSecret: Deno.env.get("BCOS_ENGINE_JWT_SECRET"),
     state: await loadState(supabase),
   });

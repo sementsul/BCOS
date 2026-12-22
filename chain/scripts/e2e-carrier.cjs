@@ -13,7 +13,7 @@ const RELAYER_KEY = process.env.DEPLOYER_PRIVATE_KEY
 /**
  * End-to-end check of the carrier path against a local chain:
  *
- *   1. a wallet signs a logical BCOS transaction (chain ID 8086);
+ *   1. a wallet signs a logical BCOS transaction (chain ID 32902);
  *   2. the relayer publishes the envelope through `DosInbox.submitTransaction`;
  *   3. the emitted event carries `keccak256(envelope)` as the logical hash.
  *
@@ -30,7 +30,7 @@ async function main() {
   const inbox = await factory.deploy();
   await inbox.waitForDeployment();
 
-  const logicalChainId = 8086n;
+  const logicalChainId = 32902n;
   const envelope = await wallet.signTransaction({
     type: 2,
     chainId: logicalChainId,

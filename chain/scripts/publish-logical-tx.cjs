@@ -8,7 +8,7 @@ const { ethers, network } = require("hardhat");
  * The logical chain has no transactions of its own yet: it is derived from
  * the transactions that the settlement chain carries in its inbox. This
  * script signs the logical transaction the way a wallet would, with the
- * chain ID 8086, and hands it to the inbox.
+ * chain ID 32902, and hands it to the inbox.
  *
  * A logical transaction whose recipient is the zero address deploys a
  * contract: the data is the DOS program.
@@ -22,7 +22,7 @@ const { ethers, network } = require("hardhat");
  *   DOS_CALL_TO           the recipient of the call, for a call
  *   DOS_CALL_VALUE        the value of the call, for a call
  *   DOS_LOGICAL_NONCE     the nonce of the logical transaction
- *   DOS_LOGICAL_CHAIN_ID  the chain id of the logical chain, 8086
+ *   DOS_LOGICAL_CHAIN_ID  the chain id of the logical chain, 32902
  */
 async function main() {
   const privateKey = process.env.DEPLOYER_PRIVATE_KEY;
@@ -30,7 +30,7 @@ async function main() {
   if (!privateKey) throw new Error("Set DEPLOYER_PRIVATE_KEY.");
   if (!inboxAddress) throw new Error("Set DOS_INBOX_ADDRESS.");
 
-  const logicalChainId = BigInt(process.env.DOS_LOGICAL_CHAIN_ID ?? "8086");
+  const logicalChainId = BigInt(process.env.DOS_LOGICAL_CHAIN_ID ?? "32902");
   const nonce = BigInt(process.env.DOS_LOGICAL_NONCE ?? "0");
   const value = BigInt(process.env.DOS_CALL_VALUE ?? "0");
 

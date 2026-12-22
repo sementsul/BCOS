@@ -13,7 +13,7 @@ already an `http.createServer` callback, so it needs a thin adapter:
 import { createLocalRpcServer } from "../../node/dist/local-rpc.js";
 
 const server = createLocalRpcServer({
-  chainId: 8086n,
+  chainId: 32902n,
   engineJwtSecret: Deno.env.get("BCOS_ENGINE_JWT_SECRET"),
 });
 

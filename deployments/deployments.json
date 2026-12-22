@@ -1,15 +1,33 @@
 {
   "version": "1",
   "mainnet": {
-    "8086": {
-      "factory": "0x0000000000000000000000000000000000000000",
+    "32902": {
+      "factory": {
+        "address": "0x0000000000000000000000000000000000000000",
+        "note": "No factory contract exists on chain 32902 yet. The pair is created by the native call of BcosDex (initialize), not by a factory contract, so there is no factory address to advertise. Do not point a router or a bot at a factory here."
+      },
       "pool": {
         "address": {
           "BNB/USDT": "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295"
         },
         "deployBlock": {
           "BNB/USDT": 2
-        }
+        },
+        "artifact": "POOL@1.1.0",
+        "artifactBlock": 140863858,
+        "bytes": 327
+      },
+      "router": {
+        "address": "0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384",
+        "artifact": "ROUTER@1.0.0",
+        "artifactBlock": 140880846,
+        "deployBlock": 9,
+        "logicalTransactionHash": "0x858941bb7fc6d01c3a3f57303c8e9b1b7a9b406c45ac1cb048d9cd692df3b5d2",
+        "bytes": 77,
+        "functions": [
+          "swapExactUsdtForBnb(uint256) returns (uint256)"
+        ],
+        "note": "The reverse direction of the swap: the token goes in and the native asset comes out. The pool contract itself only knows swapExactBnbForUsdt(uint256)."
       },
       "tokens": {
         "USDT": {
@@ -23,11 +41,11 @@
       "multicall": {
         "address": "0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50",
         "canonicalMulticall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
-        "note": "CREATE-derived address of the BCOS MULTICALL.COM contract, deployed at deployer nonce 6. It is NOT the canonical Multicall3 address; use this address for chain 8086.",
+        "note": "CREATE-derived address of the BCOS MULTICALL.COM contract, deployed at deployer nonce 6. It is NOT the canonical Multicall3 address; use this address for chain 32902.",
         "deployBlock": 7,
         "artifact": "MULTICALL@1.0.0",
         "artifactBlock": 140853893,
-        "logicalTransactionHash": "0x437631b1d0a6e1f55c64ad4083ba53e597def20adab7a44dc00c8eebd44eea57",
+        "logicalTransactionHash": "0x67929d01890eec11d4ae9c4e940c43d6742a300dbb1651f2e79204d40aceef96",
         "limits": {
           "maxCalls": 24,
           "maxReturnBytes": 1024,
@@ -41,12 +59,16 @@
     "network": "BNB Smart Chain",
     "inbox": "0x7678891dabd35E3ce41814702DA2AcFF49accF8C",
     "manifest": "0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5",
-    "bridge": "0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE",
+    "bridge": "0xe1cd45eCC8FE2495BaDB3A0385C90E6af44fCfdB",
+    "bridgePrevious": "0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE",
+    "bridgeNote": "Deployed 2026-12-22 with remoteChainId 32902; the previous bridge is bound to the retired chain ID 8086 and must not be used.",
     "multisig": "0x5A44f92e65f7a3bC9F14261d755249D29E9A544D",
     "artifactBlocks": {
       "USDT.COM": 140818154,
       "POOL.COM": 140818165,
-      "MULTICALL.COM": 140853893
+      "POOL.COM@1.1.0": 140863858,
+      "MULTICALL.COM": 140853893,
+      "ROUTER.COM": 140880846
     }
   }
 }

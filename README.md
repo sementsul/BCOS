@@ -15,7 +15,7 @@ This project is at the early prototype stage. The Node RPC has a disposable in-m
 
 ## Current implementation
 
-The TypeScript core currently provides isolated 1 MiB real-mode snapshots, a `.COM`/PSP loader, transactional account/storage state, checked U256 helpers, Keccak and secp256k1 recovery, and a deterministic 8086 subset including ModRM data access, arithmetic, shifts, multiply/divide, conditional control flow, far/near calls, segment loads, and metered REP string instructions. The typed INT 60h dispatcher covers syscalls `01h`–`0Bh`, the chain-ID word `0Ch` and the accounting of the exchange `0Dh`, with nested state rollback and an in-process SDK simulation path. The local-only JSON-RPC can decode and execute signed Legacy/EIP-1559 transfers and `.COM` deployment/calls, then returns receipts and synthetic single-transaction logical blocks; it does not connect to BSC or persist state. The Worker indexes confirmed `DosInbox` events into D1 with checkpoint-based reorg recovery and can validate queried signed envelopes, but does not derive account state or execute transactions. The npm package metadata and Dockerfile are prepared; the package and any container image have not been published. This is not a complete 8086/80286 emulator, DOS boot process, BSC execution client, or EVM-compatible node.
+The TypeScript core currently provides isolated 1 MiB real-mode snapshots, a `.COM`/PSP loader, transactional account/storage state, checked U256 helpers, Keccak and secp256k1 recovery, and a deterministic 8086 subset including ModRM data access, arithmetic, shifts, multiply/divide, conditional control flow, far/near calls, segment loads, and metered REP string instructions. The typed INT 60h dispatcher covers syscalls `01h`–`0Bh`, the chain-ID word `0Ch` and the accounting of the exchange `0Dh`, with nested state rollback and an in-process SDK simulation path. The local-only JSON-RPC can decode and execute signed Legacy/EIP-1559 transfers and `.COM` deployment/calls, then returns receipts and synthetic single-transaction logical blocks; it does not connect to BSC or persist state. The Worker indexes confirmed `DosInbox` events into D1 with checkpoint-based reorg recovery, derives account state and executes the replayed envelopes, serves the logical chain over HTTP and WebSocket, and accepts signed envelopes with `eth_sendRawTransaction` into a queue that a relayer drains into the inbox. The npm package metadata and Dockerfile are prepared; the package and any container image have not been published. This is not a complete 8086/80286 emulator, DOS boot process, BSC execution client, or EVM-compatible node.
 
 ## Development
 
@@ -61,7 +61,7 @@ See [`DEPLOYMENT.md`](DEPLOYMENT.md) for BSC Testnet inbox deployment and curren
 
 ## The pool
 
-The exchange of chain 8086 is live on the public endpoint
+The exchange of chain 32902 is live on the public endpoint
 `https://8086.sementsulms.workers.dev` ✓. The balances, the allowances, the
 reserves and the shares live in the state of the chain; the two programs are
 the doors to that accounting, through `INT 60h` with `AH=0Dh` ✓.
@@ -70,6 +70,7 @@ the doors to that accounting, through `INT 60h` with `AH=0Dh` ✓.
 | --- | --- |
 | `USDT.COM` | `0x2d18185df25D7C429127e8Fa45169298aAD09DD2` |
 | `POOL.COM` | `0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295` |
+| `ROUTER.COM` | `0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384` |
 | Pair | BNB and USDT, 0.06 BNB and 16.675004168751042188 USDT |
 
 The numbers below were measured against the public endpoint with
@@ -78,10 +79,12 @@ The numbers below were measured against the public endpoint with
 | Measurement | Value |
 | --- | --- |
 | `USDT.COM`, bytes | 318 |
-| `POOL.COM`, bytes | 201 |
+| `POOL.COM`, bytes | 327 |
+| `ROUTER.COM`, bytes | 77 |
 | `getReserves()`, gas | 23,192 |
-| `balanceOf(address)`, gas | 21,513 |
+| `balanceOf(address)`, gas | 21,519 |
 | `swapExactBnbForUsdt(uint256)`, gas | 23,354 |
+| `swapExactUsdtForBnb(uint256)`, gas | 23,386 |
 | A swap at 0.05 gwei, BNB | 0.0000011677 |
 
 A swap of a Solidity pair costs about 120 thousand gas, so the program is
@@ -91,10 +94,31 @@ counted in instructions and always the same ✓.
 
 A bot reads the pool with the standard calls of a pool: `getReserves()`,
 `balanceOf(address)` and `totalSupply()` ✓, and it follows the events
-`Swap` and `Sync` ✓ with `eth_getLogs` ✓.
+`Swap` and `Sync` ✓ with `eth_getLogs` ✓. The events use the canonical
+Uniswap-V2 signatures (`Swap(address,uint256,uint256,uint256,uint256,address)`,
+`Sync(uint112,uint112)`, `Mint(address,uint256,uint256)`,
+`Burn(address,uint256,uint256,address)`), so a bot that reads a Solidity pair
+reads this pair without a special case.
+
+`POOL.COM` swaps the native asset for the token (`swapExactBnbForUsdt`);
+`ROUTER.COM` is the other direction, `swapExactUsdtForBnb(uint256)`, which
+sells the token into the pair and takes the native asset out. The pair is
+created from the creator's nonce, and the router is a separate contract at
+nonce 8, so the pair keeps its address and its history.
+
+`MULTICALL.COM` at `0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50` answers the
+`aggregate` and `aggregate3` signatures of Multicall3 (`aggregate3` honours
+`allowFailure`), so a bot can batch reads into one call. It has its own
+address rather than the canonical `0xcA11bde05977b3631167028862bE2a173976CA11`.
+
+The endpoint also speaks WebSocket at `wss://8086.sementsulms.workers.dev/ws`
+with `eth_subscribe` for `newHeads` and `logs`, and it answers
+`eth_sendRawTransaction` with the hash of a signed envelope of chain 32902,
+queueing it for the relayer
+[`chain/scripts/relay-raw-transactions.mjs`](chain/scripts/relay-raw-transactions.mjs).
 
 ```javascript
-// Twenty lines: read the reserves of the pool of chain 8086.
+// Twenty lines: read the reserves of the pool of chain 32902.
 const RPC = "https://8086.sementsulms.workers.dev";
 const POOL = "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295";
 const call = async (data) => (await (await fetch(RPC, {
@@ -115,11 +139,15 @@ console.log("BNB", bnb, "USDT", usdt);
 - [`spec/abi.json`](spec/abi.json) — `DosInbox` ABI.
 - [`spec/envelope.schema.json`](spec/envelope.schema.json) — signed envelope schema.
 - [`spec/bridge-message.schema.json`](spec/bridge-message.schema.json) — bridge message schema.
-- [`spec/eip155-8086.json`](spec/eip155-8086.json) — chain-list entry template.
+- [`spec/eip155-32902.json`](spec/eip155-32902.json) — chain-list entry template.
 - [`deployments/chain.json`](deployments/chain.json) — the chain-list entry of the live network.
 - [`deployments/deployments.json`](deployments/deployments.json) — the contracts of the live network with their blocks.
 - [`examples/counter-com/`](examples/counter-com/) — assembler source and a compiled `.COM`.
 - [`examples/arb-bot/`](examples/arb-bot/) — reference bot that reads pool reserves over RPC.
+- [`examples/viem-chain.mjs`](examples/viem-chain.mjs) — the `bcos` chain definition for viem and wagmi.
+- [`examples/raw-swap.mjs`](examples/raw-swap.mjs) — both swap directions quoted and estimated from the live endpoint in twenty lines.
+- [`chain/scripts/relay-raw-transactions.mjs`](chain/scripts/relay-raw-transactions.mjs) — the relayer that drains the queue of `eth_sendRawTransaction` into the BSC inbox.
+- [`chain/scripts/publish-router-mainnet.mjs`](chain/scripts/publish-router-mainnet.mjs) — publishes `ROUTER@1.0.0` and deploys `ROUTER.COM`.
 
 ## Launch documents
 

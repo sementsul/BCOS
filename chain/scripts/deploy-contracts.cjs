@@ -11,7 +11,7 @@ async function deployContracts(options = {}) {
     .map((value) => ethers.getAddress(String(value).toLowerCase()));
   const threshold = Number(options.threshold ?? validators.length);
   const localChainId = Number(options.localChainId ?? 56);
-  const remoteChainId = Number(options.remoteChainId ?? 8086);
+  const remoteChainId = Number(options.remoteChainId ?? 32902);
   const finality = Number(options.finalityConfirmations ?? 15);
 
   // The signer is explicit so that the deployment works even when the

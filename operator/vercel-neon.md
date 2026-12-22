@@ -21,7 +21,7 @@ export default async function handler(request: Request): Promise<Response> {
   }
   const body = await request.text();
   const result = await handleJsonRpcPayload(JSON.parse(body), {
-    chainId: 8086n,
+    chainId: 32902n,
     engineJwtSecret: process.env.BCOS_ENGINE_JWT_SECRET,
     state: await loadGenesisFromNeon(),
   });

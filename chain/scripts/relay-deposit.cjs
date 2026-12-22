@@ -4,7 +4,7 @@ const { ethers } = require("hardhat");
 /**
  * Relays a deposit of the logical chain to the settlement chain.
  *
- * The deposit is a DOS contract of chain 8086. It announces itself with an
+ * The deposit is a DOS contract of chain 32902. It announces itself with an
  * event that carries the recipient and the value, and the event sits in a
  * receipt of a block of the logical chain. The relayer takes that block as
  * the source of truth, signs the message with the validator keys, anchors
@@ -12,13 +12,13 @@ const { ethers } = require("hardhat");
  * under the required depth and releases the value to the recipient.
  *
  * The logical chain is read through its own RPC, which is the worker: it
- * serves the blocks, the receipts and the events of chain 8086 as they were
+ * serves the blocks, the receipts and the events of chain 32902 as they were
  * derived from the settlement chain.
  *
  * Usage, through the environment because hardhat does not pass arguments to
  * a script:
  *   BRIDGE_SOURCE_RPC        the RPC of the logical chain
- *   BRIDGE_SOURCE_CHAIN_ID   the chain id of the logical chain, 8086
+ *   BRIDGE_SOURCE_CHAIN_ID   the chain id of the logical chain, 32902
  *   BRIDGE_DESTINATION_RPC   the RPC of the settlement chain
  *   BRIDGE_DESTINATION_ADDRESS   the bridge on the settlement chain
  *   BRIDGE_TOKEN             the asset that is moved, the zero address for the
@@ -58,7 +58,7 @@ function readEnvironment() {
 /**
  * Finds the deposit in the receipts of the logical chain.
  *
- * The worker serves the receipts of chain 8086, and the deposit is the event
+ * The worker serves the receipts of chain 32902, and the deposit is the event
  * with the topic of the deposit contract. The newest receipt that carries
  * one is the deposit to bridge.
  */

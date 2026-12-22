@@ -13,7 +13,13 @@ testnet deployment is a rehearsal, not a production deployment.
 | `NetworkManifest` | `0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5` |
 | Multisig (Safe) | `0x5A44f92e65f7a3bC9F14261d755249D29E9A544D`, "BCOS Governor", 2 of 3 |
 | Manifest publisher | the multisig, since block `0x47cd8a23` |
-| `BcosBridge` | `0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE` |
+| `BcosBridge` | `0xe1cd45eCC8FE2495BaDB3A0385C90E6af44fCfdB` |
+
+The bridge of the mainnet was redeployed on 2026-12-22 for chain ID 32902:
+the earlier contract `0x25DC24EF88D961aE9347D1A6D4bbca2F9a49a8CE` names
+`remoteChainId = 8086` and cannot move value to or from the renamed chain.
+The new bridge keeps the same owner, committee, threshold, tokens and
+finality depth:
 
 The bridge on the mainnet is owned by the multisig, moves the native asset on
 both sides and keeps the committee at two of three with fifteen blocks of
@@ -26,7 +32,7 @@ finality:
 | local token | the native asset, `0x0000000000000000000000000000000000000000` |
 | remote token | the native asset of the logical chain, `0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE` |
 | finality confirmations | 15 |
-| chain pair | 97 (BSC) to 8086 (BCOS) |
+| chain pair | 56 (BSC) to 32902 (BCOS) |
 
 The multisig signers are the owner account in the browser
 (`0xab3F991ee690ea79A3CD6C9b8bF19e51C494c559`), the deployer key
@@ -94,7 +100,7 @@ one is the one that carries value.
 
 ## The pool of the logical chain
 
-The exchange of chain 8086 lives in the node: the balances, the allowances,
+The exchange of chain 32902 lives in the node: the balances, the allowances,
 the reserves and the shares are kept in the state of the chain, and the
 contracts `contracts/dex/USDT.COM` and `contracts/dex/POOL.COM` are the
 doors to that accounting through the system call `INT 60h AH=0Dh`.
@@ -104,13 +110,30 @@ doors to that accounting through the system call `INT 60h AH=0Dh`.
 | Owner of the pool | `0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd` |
 | `USDT.COM` | `0x2d18185df25D7C429127e8Fa45169298aAD09DD2` |
 | `POOL.COM` | `0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295` |
+| `MULTICALL.COM` | `0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50` |
+| `ROUTER.COM` | `0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384` |
 | Reserves after the swap | 0.06 BNB and 16.675004168751042188 USDT |
 | Balance of the owner | 3.324995831248957812 USDT |
 
-The pool is published on the settlement chain: the two programs as artifacts
-of the inbox and the six signed envelopes of its history as transactions of
-the inbox. The mirror of the chain replays those envelopes, so the public
-endpoint shows the same pool as the local node.
+The pool is published on the settlement chain: the programs as artifacts of
+the inbox and nine signed envelopes of its history as transactions of the
+inbox (the two deployments, the mint, the initialize, the addLiquidity, the
+swap, the MULTICALL deployment, a native transfer and the ROUTER deployment),
+all signed for chain 32902. The mirror of the chain replays those envelopes,
+so the public endpoint shows the same pool as the local node.
+
+The pool program is `POOL@1.1.0` (327 bytes); `POOL@1.0.0` (201 bytes) is
+still published under its old artifact ID and must not be republished.
+`MULTICALL.COM` is `MULTICALL@1.0.0` (318 bytes). `ROUTER.COM` is
+`ROUTER@1.0.0` (77 bytes) and answers `swapExactUsdtForBnb(uint256)`, the
+reverse direction of the swap of the pair.
+
+| Artifact | BSC block | Size |
+|---|---|---|
+| `USDT.COM` | 140 818 154 | 318 |
+| `POOL.COM@1.1.0` | 140 863 858 | 327 |
+| `MULTICALL.COM` | 140 853 893 | 318 |
+| `ROUTER.COM` | 140 880 846 | 77 |
 
 The replay needs the genesis of the logical chain, because the owner of the
 pool holds the native asset there. The genesis lives in the table
@@ -141,6 +164,52 @@ The indexer reads the logs and the hash of a range in one JSON-RPC batch, so
 a step of the scan costs one request of the edge. When an endpoint refuses
 the request, the run stops at the block that was read last, keeps the place
 in the checkpoint and answers with `200`; the next run continues from there.
+
+## The public endpoint of chain 32902
+
+| Item | Value |
+|---|---|
+| RPC | `https://8086.sementsulms.workers.dev` |
+| WebSocket | `wss://8086.sementsulms.workers.dev/ws` |
+| Chain ID | 32902 (`0x8086`) |
+| Native asset | BNB |
+
+The worker serves the derived state, `eth_call`, `eth_estimateGas`,
+`eth_getLogs`, `eth_getBlockByNumber` and `eth_getBlockByHash`, the
+standard account reads, and `eth_sendRawTransaction` for signed envelopes of
+chain 32902. A wallet submits a signed envelope to the worker, the worker
+stores it in `pending_transactions`, and the relayer
+`chain/scripts/relay-raw-transactions.mjs` publishes it through
+`DosInbox.submitTransaction` on BSC; the indexer then derives the logical
+block and the receipt.
+
+WebSocket `eth_subscribe` supports `newHeads` and `logs`; a subscription
+delivers the derived head and the logs of each new logical block.
+
+Operational facts of the public endpoint:
+
+- **Sync.** The scheduled run takes at most `BSC_MAX_BLOCKS_PER_SYNC` (25)
+  blocks per batch and `BSC_MAX_BATCHES_PER_SYNC` (12) batches, so one run
+  covers 300 BSC blocks. The cron runs every minute; BSC produces a block
+  about every 0.45 s (about 133 blocks a minute), so with `BSC_CONFIRMATIONS`
+  of 15 the indexer keeps pace. A burst faster than 300 blocks per minute
+  falls behind; the checkpoint keeps the place and the next runs catch up. A
+  keyed BSC endpoint in `BSC_RPC_URL` raises the request budget.
+- **Admission.** The worker derives only envelopes whose recovered sender is
+  in `BCOS_LOGICAL_SIGNERS` (currently the deployer
+  `0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd`). An envelope of another
+  account is validated and queued, but never becomes a logical transaction:
+  adding a bot means adding its address to that list and redeploying.
+- **Relayer.** `eth_sendRawTransaction` does not publish to BSC by itself.
+  The queue in `pending_transactions` is drained by
+  `chain/scripts/relay-raw-transactions.mjs`, which the operator runs with a
+  funded key (or schedules); an empty queue means the step is up to date.
+  The relayer does not sign logical transactions; it republishes the exact
+  envelope the wallet signed.
+- **Fees.** The logical chain's base fee is 1 gwei, so a signed envelope must
+  carry `maxFeePerGas >= 1 gwei` (or a legacy `gasPrice` at or above it);
+  `eth_gasPrice` of the worker forwards the settlement chain price, which is
+  lower than the logical base fee. Use at least 2 gwei.
 
 ## BSC testnet (chain ID 97)
 
@@ -177,7 +246,7 @@ in the project emulator and prints `Microsoft(R) MS-DOS(R) Version 4.00`.
 | Validators | `0x1A5c06D565A126883b1a35ce2F807E8BC78E4456`, `0x30CAbD6566e12c1a4d00b65661aEd3a570302A65`, `0xd403ecb34B9BEdBC91C2978152efaB1B9e4D795A` |
 | Threshold | 2 of 3 |
 | Local chain (settlement) | 97, BSC testnet |
-| Remote chain | 8086, BCOS |
+| Remote chain | 32902 (0x8086), BCOS |
 | Finality confirmations | 15 |
 | Message domain | `0x585361b24b85f35973a96e91bbc0b328b312bff8990ac491ee84ee0a8b7e2292` |
 
@@ -187,12 +256,12 @@ validator addresses are on chain.
 ## Bridge rehearsal between two chains
 
 The bridge was exercised in both directions between the BSC testnet and a
-local node that carries the BCOS chain ID 8086.
+local node that carries the BCOS chain ID 32902.
 
 | Direction | Source | Destination | Result |
 |---|---|---|---|
-| BSC to BCOS | BSC testnet block 149 809 055 | local 8086, anchor at block 139 | released 1000, recipient balance 1000 |
-| BCOS to BSC | local 8086 block 156 | BSC testnet, anchor at block 149 809 121 | released 1000, recipient balance 1000, bridge liquidity spent |
+| BSC to BCOS | BSC testnet block 149 809 055 | local 32902, anchor at block 139 | released 1000, recipient balance 1000 |
+| BCOS to BSC | local 32902 block 156 | BSC testnet, anchor at block 149 809 121 | released 1000, recipient balance 1000, bridge liquidity spent |
 
 Both runs used two of the three validator signatures, and the release waited
 for the anchor to be buried under the fifteen required blocks: on the local
@@ -203,7 +272,7 @@ The validator keys only sign; a separate relayer key pays the gas.
 
 - `remoteToken` is immutable and still points at the mock token on this
   deployment. Deploy the bridge again with `BRIDGE_REMOTE_TOKEN` set to the
-  token address on chain 8086.
+  token address on chain 32902.
 - The token on the settlement side is a mock as well. Use a real ERC-20 with
   the liquidity model the runbook describes.
 - The validator keys are test keys. A production committee needs a real key

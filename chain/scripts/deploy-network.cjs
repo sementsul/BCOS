@@ -46,7 +46,7 @@ async function main() {
   }
 
   const localChainId = Number(process.env.DOS_TESTNET_LOCAL_CHAIN_ID ?? actual.chainId.toString());
-  const remoteChainId = Number(process.env.DOS_TESTNET_REMOTE_CHAIN_ID ?? "8086");
+  const remoteChainId = Number(process.env.DOS_TESTNET_REMOTE_CHAIN_ID ?? "32902");
   const remoteToken = process.env.DOS_TESTNET_REMOTE_TOKEN;
   const validators = process.env.BRIDGE_SKIP === "1"
     ? []

@@ -101,10 +101,10 @@ test("context syscall writes sender, origin, value, block, timestamp, and addres
   assert.equal(Buffer.from(data.subarray(88)).toString("hex"), CONTRACT.slice(2));
 });
 
-test("chain ID syscall writes the 8086 domain identifier", () => {
+test("chain ID syscall writes the 32902 domain identifier", () => {
   const setupResult = setup();
   invoke(setupResult, 0x0c, { es: SEGMENT, di: 0x440 });
-  assert.equal(Buffer.from(read(setupResult.memory, 0x440, 32)).toString("hex"), `${"0".repeat(60)}1f96`);
+  assert.equal(Buffer.from(read(setupResult.memory, 0x440, 32)).toString("hex"), `${"0".repeat(60)}8086`);
 });
 
 test("BNB transfer syscall debits the contract and credits the recipient", () => {

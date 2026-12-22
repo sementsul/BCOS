@@ -76,7 +76,7 @@ This is portable `.COM` execution, not a DOS boot, and it does not execute arbit
 
 ## RPC
 
-The repository includes a **limited local Node chain simulator** and a separate diagnostic Worker RPC; neither is an EVM-compatible or production chain RPC. Node accepts chain-protected Legacy/EIP-1559 transactions on an ephemeral local chain, supports native transfers and `.COM` deployment/calls, and returns synthetic blocks, receipts, logs, and fee history. It defaults to chain ID 8086, keeps state only in memory, and does not broadcast to BSC. Worker exposes `bcos_simulateCom`, read-only account methods, inbox-event paging, signed-envelope inspection, derived native-transfer receipts, and limited derived block/transaction queries. The scheduled indexer verifies envelope Keccak hashes, indexes confirmed events after a confirmation delay, derives only its currently implemented replay subset, and rewinds derived/indexed data to a stored checkpoint if its canonical block hash changes. Do not point MetaMask or production bots at these endpoints.
+The repository includes a limited local Node chain simulator and a hosted Worker RPC; neither is an EVM-compatible or production chain RPC. Node accepts chain-protected Legacy/EIP-1559 transactions on an ephemeral local chain, supports native transfers and `.COM` deployment/calls, and returns synthetic blocks, receipts, logs, and fee history. It defaults to chain ID 32902, keeps state only in memory, and does not broadcast to BSC. The Worker exposes the derived state of the logical chain: the standard account reads, `eth_call` and `eth_estimateGas` for `.COM` contracts, `eth_getLogs`, `eth_getBlockByNumber`, `eth_getBlockByHash`, derived receipts and transactions, `bcos_simulateCom`, inbox-event paging and signed-envelope inspection. It accepts signed envelopes of chain 32902 with `eth_sendRawTransaction` into a queue in D1; the relayer `chain/scripts/relay-raw-transactions.mjs` publishes the queued envelopes through `DosInbox.submitTransaction` on BSC, and the indexer derives the logical block after the carrier is finalized. `wss://<worker>/ws` serves `eth_subscribe` for `newHeads` and `logs`. The scheduled indexer verifies envelope Keccak hashes, indexes confirmed events after a confirmation delay, derives the replay subset it implements (native transfers, `.COM` deployment and calls, the exchange), and rewinds derived/indexed data to a stored checkpoint if its canonical block hash changes. The execution core is a bounded 8086 subset; it does not implement the full EVM or the full DOS. Treat the endpoint as an experimental chain, not a production network.
 Configure `BSC_CHAIN_ID` for the carrier network and `BCOS_LOGICAL_CHAIN_ID` for the signed BCOS transactions; they are independent IDs. `bcos_getDecodedTransaction` takes `{ "hash": "0x<logical-transaction-hash>" }`, returns `null` before that envelope has been indexed, and only returns decoded details when the embedded signature and logical chain ID validate. This is inspection only: it does not mean the transaction has executed or changed D1 balances.
 
 Start the local diagnostic server in a separate PowerShell window:
@@ -86,7 +86,7 @@ cd node
 npm ci
 $env:BCOS_RPC_HOST = "127.0.0.1"
 $env:BCOS_RPC_PORT = "8545"
-$env:BCOS_CHAIN_ID = "8086"
+$env:BCOS_CHAIN_ID = "32902"
 $env:BCOS_ENGINE_JWT_SECRET = "replace-with-a-random-secret-at-least-32-characters"
 $env:BCOS_GENESIS_ALLOCATIONS = '{"0x<local-account-address>":"1000000000000000000"}'
 npm run rpc

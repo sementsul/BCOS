@@ -9,7 +9,7 @@ interface IERC20 {
 
 /**
  * @title BcosBridge
- * @notice Symmetric bridge between BCOS (logical chain ID 8086) and an EVM
+ * @notice Symmetric bridge between BCOS (logical chain ID 32902) and an EVM
  *         settlement chain such as BSC (97) or Base (8453).
  *
  * Trust model

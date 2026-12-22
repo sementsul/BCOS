@@ -1,14 +1,14 @@
-// Publishes MULTICALL@1.0.0 and deploys MULTICALL.COM on chain 8086.
+// Publishes MULTICALL@1.0.0 and deploys MULTICALL.COM on chain 32902.
 //
 // The DOS program is never executed on BSC: the settlement chain carries its
 // bytes as an artifact and its deployment as a signed envelope. The logical
-// chain 8086 replays the envelope, which creates the contract at the CREATE
+// chain 32902 replays the envelope, which creates the contract at the CREATE
 // address of nonce 6.
 //
 //   DEPLOYER_PRIVATE_KEY   the key that signs and pays on BSC mainnet (required)
 //   BSC_MAINNET_RPC_URL    the endpoint of BSC mainnet
 //   DOS_INBOX_ADDRESS      the inbox of the settlement chain
-//   DOS_LOGICAL_CHAIN_ID   the chain of the logical transaction, 8086
+//   DOS_LOGICAL_CHAIN_ID   the chain of the logical transaction, 32902
 //   MULTICALL_ARTIFACT_VERSION  the version of the artifact, 1.0.0
 //
 // Usage:
@@ -23,7 +23,7 @@ import { ethers } from "ethers";
 
 const RPC = process.env.BSC_MAINNET_RPC_URL ?? "https://bsc-dataseed.binance.org";
 const INBOX = process.env.DOS_INBOX_ADDRESS ?? "0x7678891dabd35E3ce41814702DA2AcFF49accF8C";
-const LOGICAL_CHAIN_ID = BigInt(process.env.DOS_LOGICAL_CHAIN_ID ?? "8086");
+const LOGICAL_CHAIN_ID = BigInt(process.env.DOS_LOGICAL_CHAIN_ID ?? "32902");
 const LOGICAL_NONCE = 6n;
 const ARTIFACT_VERSION = process.env.MULTICALL_ARTIFACT_VERSION ?? "1.0.0";
 const ARTIFACT_NAME = "MULTICALL";
@@ -103,7 +103,7 @@ if (skipArtifact) {
 }
 
 // The deployment envelope: a creation at logical nonce 6 with the program as
-// its data. The chain 8086 derives the address from the sender and the nonce.
+// its data. The chain 32902 derives the address from the sender and the nonce.
 const envelope = await wallet.signTransaction({
   type: 2,
   chainId: LOGICAL_CHAIN_ID,

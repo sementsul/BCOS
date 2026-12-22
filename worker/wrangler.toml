@@ -4,7 +4,7 @@ compatibility_date = "2026-12-01"
 
 [vars]
 BSC_CHAIN_ID = "56"
-BCOS_LOGICAL_CHAIN_ID = "8086"
+BCOS_LOGICAL_CHAIN_ID = "32902"
 # The accounts that may sign the logical transactions of the chain. The signer
 # of 2026-12-21 was published in the repository and is burned; the account
 # below replaced it.
@@ -34,5 +34,15 @@ database_name = "bcos-state"
 database_id = "ed22dd61-57c4-4458-9c8b-c1378584d942"
 migrations_dir = "migrations"
 
+# The WebSocket endpoint of the chain. One instance holds the subscribers of
+# the logical chain and polls the derived state for new blocks.
+[[durable_objects.bindings]]
+name = "SUBSCRIPTION_HUB"
+class_name = "SubscriptionHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SubscriptionHub"]
+
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["* * * * *"]

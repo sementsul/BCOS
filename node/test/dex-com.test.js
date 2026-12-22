@@ -105,3 +105,50 @@ test("the POOL contract fills the pair, swaps and reports the reserves", async (
 
   transaction.commit();
 });
+
+test("the ROUTER contract sells the token for the native asset", async () => {
+  const poolCode = await readFile(new URL("../../contracts/dex/POOL.COM", import.meta.url));
+  const routerCode = await readFile(new URL("../../contracts/dex/ROUTER.COM", import.meta.url));
+  const ROUTER = "0x5555555555555555555555555555555555555555";
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting);
+  const transaction = state.beginTransaction();
+  transaction.setBalance(PROVIDER, 1_000_000n);
+  transaction.setBalance(BUYER, 1_000n);
+  accounting.mintUsdt(PROVIDER, 5_000n, transaction);
+
+  call(transaction, poolCode, dex, POOL, PROVIDER, callData("initialize(address,address)", [ZERO, USDT]));
+  call(
+    transaction,
+    poolCode,
+    dex,
+    POOL,
+    PROVIDER,
+    callData("addLiquidity(uint256,uint256)", [1_000n, 5_000n]),
+  );
+
+  // The buyer sells 453 of the token back for the native asset.
+  call(transaction, poolCode, dex, POOL, BUYER, callData("swapExactBnbForUsdt(uint256)", [100n]));
+  const before = accounting.usdtBalanceOf(BUYER, transaction);
+  const router = call(
+    transaction,
+    routerCode,
+    dex,
+    ROUTER,
+    BUYER,
+    callData("swapExactUsdtForBnb(uint256)", [before]),
+  );
+  assert.equal(router.halted, true);
+  const sold = accounting.usdtBalanceOf(BUYER, transaction);
+  assert.equal(sold, 0n);
+  assert.deepEqual(accounting.getReserves(transaction), { reserve0: 1_001n, reserve1: 5_000n });
+
+  // Without the token the exchange refuses the whole call.
+  assert.throws(
+    () => call(transaction, routerCode, dex, ROUTER, BUYER, callData("swapExactUsdtForBnb(uint256)", [1n])),
+    /exchange refused the operation/,
+  );
+  assert.deepEqual(accounting.getReserves(transaction), { reserve0: 1_001n, reserve1: 5_000n });
+  transaction.commit();
+});

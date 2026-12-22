@@ -357,7 +357,7 @@ test("local RPC executes a signed transfer and exposes its block, transaction, a
 test("local RPC initializes development balances from genesis allocations", async (t) => {
   const account = "0x5555555555555555555555555555555555555555";
   const { server, url } = await startTestServer({
-    chainId: 8086n,
+    chainId: 32902n,
     allocations: { [account]: 123_456n },
   });
   t.after(() => new Promise((resolve, reject) => {

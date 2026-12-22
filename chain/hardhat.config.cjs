@@ -20,7 +20,7 @@ module.exports = {
     // is the chain the DOS contracts and the bridge run on. Its accounts are
     // the standard development ones; the deployed chain uses an external node.
     hardhat: {
-      chainId: 8086,
+      chainId: 32902,
     },
     localhost: {
       url: "http://127.0.0.1:8545",
@@ -43,10 +43,10 @@ module.exports = {
       accounts,
     },
     // The BCOS side of the bridge rehearsal: a local node that carries the
-    // logical chain ID 8086, which is the chain the DOS contracts run on.
+    // logical chain ID 32902, which is the chain the DOS contracts run on.
     bcosLocal: {
       url: process.env.BCOS_LOCAL_RPC_URL || "http://127.0.0.1:8546",
-      chainId: 8086,
+      chainId: 32902,
       accounts,
     },
   },

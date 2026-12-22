@@ -57,6 +57,19 @@ export interface Env {
    * The addresses of the contracts of the exchange: the token and the pool.
    */
   BCOS_DEX_ADDRESSES?: string;
+  /**
+   * The token of the relayer that drains the queue of the logical
+   * transactions submitted over `eth_sendRawTransaction`. The worker never
+   * signs a logical transaction; the relayer pays the gas on BSC.
+   */
+  DOS_RELAYER_TOKEN?: string;
+  /**
+   * The Durable Object that holds the WebSocket subscriptions of the chain.
+   */
+  SUBSCRIPTION_HUB?: {
+    idFromName(name: string): unknown;
+    get(id: unknown): { fetch(request: Request): Promise<Response> };
+  };
 }
 
 interface RpcResponse {

@@ -16,7 +16,7 @@ import { RealModeMemory } from "./memory.js";
 
 export const INT60_CARRY_FLAG = 0x0001;
 export const INT60_CONTEXT_SIZE = 108;
-export const INT60_CHAIN_ID = 8086;
+export const INT60_CHAIN_ID = 32902;
 const MAX_NESTED_CALL_DEPTH = 16;
 const UINT64_MAX = (1n << 64n) - 1n;
 export const INT60_GAS = {
@@ -177,7 +177,7 @@ export function createInt60Handler(context: Int60ExecutionContext): InterruptHan
         return handleU256(context, registers, memory);
       case 0x0c:
         context.gas.charge(INT60_GAS.context);
-        writeSegmented(memory, registers.es, registers.di, bytesOfWord(8086n));
+        writeSegmented(memory, registers.es, registers.di, bytesOfWord(32902n));
         succeed(registers);
         return;
       case 0x0d:

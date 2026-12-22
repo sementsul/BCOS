@@ -39,7 +39,7 @@ async function deploy(file, nonce) {
   const code = "0x" + fs.readFileSync(new URL(`contracts/dex/${file}`, REPO)).toString("hex");
   const transaction = await wallet.signTransaction({
     type: 2,
-    chainId: 8086,
+    chainId: 32902,
     nonce,
     to: null,
     value: 0,
@@ -60,7 +60,7 @@ async function call(to, signature, args = [], value = 0n, label = signature) {
   const data = encode(signature, args);
   const transaction = await wallet.signTransaction({
     type: 2,
-    chainId: 8086,
+    chainId: 32902,
     nonce,
     to,
     value,

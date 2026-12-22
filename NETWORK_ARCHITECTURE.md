@@ -1,4 +1,4 @@
-# BCOS / Chain ID 8086: target network architecture
+# BCOS / Chain ID 32902: target network architecture
 
 ## Status and scope
 
@@ -17,7 +17,7 @@ contract, not a bridge.
 ## Product model
 
 Use BNB Smart Chain as the settlement/data-availability network and BCOS as a
-separate logical execution network, with logical chain ID `8086`. The owner
+separate logical execution network, with logical chain ID `32902`. The owner
 clarified that the DOS/8086 runtime is the only contract runtime and contracts
 are DOS `.COM` programs; do not add EVM bytecode execution unless this product
 decision changes. The requested MetaMask support therefore means, at most, a
@@ -335,7 +335,7 @@ edge Cache API for 3 s, to stay inside the free-tier D1 read budget.
 The BSC mempool is not a source of truth for BCOS order, and a wallet secret
 must never reach a public `.COM`. The implemented separation is:
 
-1. The user signs the **logical** transaction locally (chain ID 8086). The
+1. The user signs the **logical** transaction locally (chain ID 32902). The
    private key never leaves the wallet and is never an argument to any
    contract call.
 2. A relayer operator signs a **carrier** transaction on BSC that calls
@@ -362,7 +362,7 @@ longer unverified. `chain/test/Carrier.test.cjs` pins the Node carrier encoder
 against the ethers ABI encoder byte for byte, and against the `DosTransaction`
 event hash. `chain/scripts/e2e-carrier.cjs` was executed against a local
 Hardhat node and produced a carrier event whose logical hash equals the wallet
-signed envelope hash for chain ID 8086; that exact envelope is now a Worker
+signed envelope hash for chain ID 32902; that exact envelope is now a Worker
 regression fixture that runs through `decodeInboxEvent` and `deriveInboxState`.
 The BSC testnet itself was not contacted from this environment.
 
@@ -406,7 +406,7 @@ cheaper one and is a trust decision that must be approved and disclosed.
   encodings (`PairCreated`, `Swap`, `Sync`, `Mint`, `Burn`, plus token
   `Transfer`/`Approval`) make logs parseable, but do not guarantee automatic
   listing in 1inch/OpenOcean/ParaSwap/DexScreener/GeckoTerminal. Those services
-  must explicitly support Chain ID 8086 and the non-EVM `.COM` execution model.
+  must explicitly support Chain ID 32902 and the non-EVM `.COM` execution model.
 - **Bridge options must be separated by trust level.** The baseline is
   proof-verified lock/mint or burn/unlock after finality. An instant-liquidity
   intent bridge is a separate custodial/credit product: a market maker pays
@@ -440,7 +440,7 @@ current implementation details differ in two material points:
   timestamp, and contract address, but not chain ID. A bridge signature domain
   must therefore embed the configured chain ID or use a separately versioned
   context ABI; never assume `AH=05h` already supplies it. As an opt-in
-  alternative, `AH=0Ch` writes the chain ID `8086` as a 32-byte big-endian word
+  alternative, `AH=0Ch` writes the chain ID `32902` as a 32-byte big-endian word
   without changing the legacy `AH=05h` record.
 
 Bridge contracts must check the carry flag after every fallible syscall, mark

@@ -113,7 +113,7 @@ export class LocalChain {
 
   constructor(options: LocalChainOptions) {
     this.state = options.state;
-    this.chainId = options.chainId ?? 8086n;
+    this.chainId = options.chainId ?? 32902n;
     this.blockGasLimit = options.blockGasLimit ?? 30_000_000n;
     this.instructionLimit = options.instructionLimit ?? 100_000;
     this.dex =

@@ -57,7 +57,7 @@ curl -s -X POST https://rpc.bcos.example/ \
   -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
 ```
 
-The answer must be `0x1f96`.
+The answer must be `0x8086`.
 
 ## 4. Hardening before opening it
 

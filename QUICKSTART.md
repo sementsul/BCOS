@@ -37,7 +37,7 @@ This runs:
 .\scripts\run-local.ps1
 ```
 
-By default it listens at `http://127.0.0.1:8545/` with chain ID `8086`.
+By default it listens at `http://127.0.0.1:8545/` with chain ID `32902`.
 
 Configure an optional genesis account:
 
@@ -77,12 +77,32 @@ docker compose up --build
 Docker publishes the RPC only on the host loopback interface.
 Docker Desktop is optional. If the `docker` command is not installed or is unavailable on this host, run the Node RPC directly as described in section 3.
 
+## 6. The live endpoint of chain 32902
+
+| Item | Value |
+|---|---|
+| RPC | `https://8086.sementsulms.workers.dev` |
+| WebSocket | `wss://8086.sementsulms.workers.dev/ws` |
+| Chain ID | `32902` (`0x8086`) |
+| Native asset | BNB |
+
+The endpoint serves the derived state of the logical chain, including
+`eth_call`, `eth_getLogs`, `eth_getBlockByNumber`, `eth_getBlockByHash`,
+`eth_sendRawTransaction` for signed envelopes of chain 32902, and WebSocket
+`eth_subscribe` (`newHeads`, `logs`). A signed envelope submitted with
+`eth_sendRawTransaction` is queued in D1; the relayer
+`chain/scripts/relay-raw-transactions.mjs` publishes it through
+`DosInbox.submitTransaction` on BSC, and the indexer derives the logical
+block after the carrier is finalized.
+
 ## Known limitations
 
 - State is ephemeral for the local RPC.
 - `.COM` execution is a limited 8086 subset.
 - The local chain is not BSC and uses synthetic blocks/fees.
-- Worker inbox indexing and derived replay are prototypes, not consensus.
+- Worker inbox indexing and derived replay are prototypes, not consensus; the
+  WebSocket hub polls the derived state and does not push a block until the
+  carrier is finalized and the indexer has derived it.
 - The generic DEX contracts do not implement a complete swap/liquidity protocol.
 - Engine API is an integration boundary, not a production op-node client.
 - No private key or RPC credential is required for local tests.

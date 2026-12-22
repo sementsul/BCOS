@@ -1,10 +1,10 @@
-# BCOS / Chain ID 8086
+# BCOS / Chain ID 32902
 
 BCOS is a deterministic logical execution network for DOS `.COM` programs. It
 uses BNB Smart Chain only for settlement/data availability and does not execute
 EVM bytecode.
 
-- Logical chain ID: `8086`
+- Logical chain ID: `32902`
 - Runtime: deterministic DOS-like real-mode `.COM` execution
 - Settlement carrier: BNB Smart Chain through `DosInbox`
 - RPC methods: Ethereum-style JSON-RPC method names with a BCOS-native

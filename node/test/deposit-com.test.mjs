@@ -40,7 +40,7 @@ function run(code, options = {}) {
       value: options.value ?? VALUE,
       blockNumber: 7n,
       timestamp: 0n,
-      chainId: 8086n,
+      chainId: 32902n,
     },
   });
   return { result, transaction };

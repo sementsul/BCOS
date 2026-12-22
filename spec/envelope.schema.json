@@ -12,7 +12,7 @@
     },
     "logicalChainId": {
       "type": ["integer", "string"],
-      "const": 8086
+      "const": 32902
     }
   }
 }

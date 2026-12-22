@@ -38,6 +38,12 @@ transaction ends with a failed status and the block keeps nothing of it.
 | `getReserves()` | the reserves of the pair |
 | `removeLiquidity(uint256)` | takes the share of a provider back |
 
+`ROUTER.COM` — the reverse direction of the swap:
+
+| call | meaning |
+| --- | --- |
+| `swapExactUsdtForBnb(uint256)` | sells the token into the pair for the native asset |
+
 The account that owns the funds is the caller of the contract: the exchange
 takes the native asset and the token from that account, so a call to the pool
 carries no value of its own.
@@ -47,7 +53,13 @@ carries no value of its own.
 The node keeps the balances, the allowances, the reserves and the shares of
 the providers. The pairs are Uniswap-V2 shaped: the swap takes 0.3% of the
 input, the first provider locks the minimum liquidity of the pair, and the
-events `Mint`, `Swap`, `Sync` and `Burn` carry the change.
+events `Mint`, `Swap`, `Sync` and `Burn` carry the change. The events use the
+canonical signatures of a Uniswap-V2 pair —
+`Swap(address,uint256,uint256,uint256,uint256,address)`,
+`Sync(uint112,uint112)`, `Mint(address,uint256,uint256)` and
+`Burn(address,uint256,uint256,address)` — so an indexer of a Solidity pair
+reads the logs of the DOS pool without a special case. A mint of the token
+also emits `Transfer(address,address,uint256)`.
 
 ## Build and run
 

@@ -26,7 +26,7 @@ const VALIDATOR_KEYS = [
 ];
 const THRESHOLD = 2;
 const LOCAL_CHAIN_ID = 97;
-const REMOTE_CHAIN_ID = 8086;
+const REMOTE_CHAIN_ID = 32902;
 const FINALITY_CONFIRMATIONS = 15;
 const RECIPIENT = `0x${"33".repeat(20)}`;
 const REMOTE_TOKEN = `0x${"22".repeat(20)}`;

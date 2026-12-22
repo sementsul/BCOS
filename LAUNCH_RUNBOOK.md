@@ -73,16 +73,16 @@ arrive through the environment variables above.
 cd chain
 npm ci
 $env:DEPLOYER_PRIVATE_KEY = "<testnet deployer key>"
-$env:BCOS_LOGICAL_CHAIN_ID = "8086"
+$env:BCOS_LOGICAL_CHAIN_ID = "32902"
 
 # The bridge is deployed only when the validator committee and the tokens are
 # known. Only public validator keys go on chain; the secret seed never does.
 $env:BRIDGE_VALIDATORS = "0x<validator1>,0x<validator2>,0x<validator3>"
 $env:BRIDGE_THRESHOLD = "2"
 $env:BRIDGE_LOCAL_TOKEN = "0x<local token address>"
-$env:BRIDGE_REMOTE_TOKEN = "0x<token address on chain 8086>"
+$env:BRIDGE_REMOTE_TOKEN = "0x<token address on chain 32902>"
 $env:BRIDGE_LOCAL_CHAIN_ID = "97"
-$env:BRIDGE_REMOTE_CHAIN_ID = "8086"
+$env:BRIDGE_REMOTE_CHAIN_ID = "32902"
 $env:BRIDGE_FINALITY_CONFIRMATIONS = "15"
 
 npx hardhat run scripts/deploy.cjs --network bscTestnet
@@ -93,7 +93,7 @@ The deploy script prints the addresses of `DosInbox`, `BcosBridge` and
 
 `BRIDGE_LOCAL_TOKEN = "auto"` deploys a `MockToken` for local rehearsals; on
 testnet set the real token address, and set `BRIDGE_REMOTE_TOKEN` to the
-address of the same token on chain 8086. The two chains must not use the same
+address of the same token on chain 32902. The two chains must not use the same
 chain ID, and the bridge refuses to deploy otherwise.
 
 Abort if the deployment reports a different chain ID than 97.
@@ -241,7 +241,7 @@ npx wrangler d1 migrations apply bcos-state --local
 $env:BSC_RPC_URL = "https://bsc-dataseed.binance.org"
 $env:BSC_RPC_FALLBACK_URLS = "https://bsc-dataseed1.defibit.io,https://bsc-dataseed1.ninicoin.io"
 $env:BSC_CHAIN_ID = "97"
-$env:BCOS_LOGICAL_CHAIN_ID = "8086"
+$env:BCOS_LOGICAL_CHAIN_ID = "32902"
 $env:DOS_INBOX_ADDRESS = "<DosInbox address>"
 $env:BSC_START_BLOCK = "<deploy block>"
 $env:BSC_CONFIRMATIONS = "15"
@@ -255,7 +255,7 @@ curl -s -X POST http://127.0.0.1:8787/ -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"bcos_getDecodedTransaction","params":{"hash":"<logical hash>"}}'
 ```
 
-Expected: the decoded transaction with `chainId` `0x1f96`.
+Expected: the decoded transaction with `chainId` `0x8086` (32902).
 Abort if the worker reports a chain ID mismatch or refuses the envelope.
 
 ## 6. Run the public RPC nodes
@@ -273,7 +273,7 @@ docker run -d --name bcos-rpc --restart unless-stopped \
 Then expose them per `operator/cloudflare-tunnel.md`, and list them in
 `operator/status-page.html`.
 
-Expected for every endpoint: `eth_chainId` → `0x1f96`.
+Expected for every endpoint: `eth_chainId` → `0x8086` (32902).
 Abort if any endpoint disagrees on the chain ID.
 
 ## 7. Test the bridge end to end on testnet
@@ -315,7 +315,7 @@ replay of the same message is rejected.
 ## 7c. Publish the RPC of the logical chain on Cloudflare Workers
 
 The worker is the read-only Ethereum compatible view of the logical chain. A
-wallet connects to it and sees chain 8086, while the transactions it signs are
+wallet connects to it and sees chain 32902, while the transactions it signs are
 sent to the settlement chain, where the inbox, the manifest and the bridge
 live.
 
@@ -331,7 +331,7 @@ chain:
 ```toml
 [vars]
 BSC_CHAIN_ID = "56"                      # 97 on BSC testnet
-BCOS_LOGICAL_CHAIN_ID = "8086"
+BCOS_LOGICAL_CHAIN_ID = "32902"
 DOS_INBOX_ADDRESS = "<deployed DosInbox>"
 BSC_START_BLOCK = "<block of the first chunk>"
 BSC_CONFIRMATIONS = "15"
@@ -347,10 +347,10 @@ npx wrangler deploy
 ```
 
 The deployment prints the public URL of the worker. That URL is the RPC of
-chain 8086: add it to a wallet as a custom network with chain ID `0x1f96`
-(8086) and the currency set to the native asset of the settlement chain.
+chain 32902: add it to a wallet as a custom network with chain ID `0x8086`
+(32902, hex 0x8086) and the currency set to the native asset of the settlement chain.
 
-The worker answers `eth_chainId` with 8086, serves the derived blocks,
+The worker answers `eth_chainId` with 32902, serves the derived blocks,
 receipts, balances and storage of the logical chain, and forwards the calls
 that describe the settlement chain.
 
@@ -421,7 +421,7 @@ first real user deposits.
 - [ ] The manifest version matches the artifacts a test node actually runs.
 - [ ] A carrier transaction on testnet is indexed and derived by the Worker.
 - [ ] A bridge release on testnet completes and its replay is rejected.
-- [ ] Two independent public RPC endpoints answer `0x1f96`.
+- [ ] Two independent public RPC endpoints answer `0x8086`.
 - [ ] The trust assumptions are published: committee validators, finality
       depth, relayer key custody, and the fact that the node is not a
       validator.

@@ -83,8 +83,8 @@ async function main() {
     bscTestnet: 97n,
     bscMainnet: 56n,
     baseSepolia: 84532n,
-    hardhat: 8086n,
-    bcosLocal: 8086n,
+    hardhat: 32902n,
+    bcosLocal: 32902n,
     localhost: 31337n,
   };
   const expectedChainId = expectedChainIds[options.network];
@@ -111,7 +111,7 @@ async function main() {
 
   const validators = keys.validators.map((validator) => validator.address);
   const localChainId = Number(process.env.DOS_TESTNET_LOCAL_CHAIN_ID ?? "97");
-  const remoteChainId = Number(process.env.DOS_TESTNET_REMOTE_CHAIN_ID ?? "8086");
+  const remoteChainId = Number(process.env.DOS_TESTNET_REMOTE_CHAIN_ID ?? "32902");
   const remoteToken = process.env.DOS_TESTNET_REMOTE_TOKEN;
   let deployed;
   const reuseInbox = process.env.DOS_INBOX_ADDRESS;

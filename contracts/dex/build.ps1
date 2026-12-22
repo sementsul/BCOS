@@ -11,6 +11,7 @@ try {
     & $fasm USDT.asm USDT.COM
     & $fasm POOL.asm POOL.COM
     & $fasm MULTICALL.asm MULTICALL.COM
+    & $fasm ROUTER.asm ROUTER.COM
 } finally {
     Pop-Location
 }

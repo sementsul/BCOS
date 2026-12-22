@@ -29,7 +29,7 @@ A new row looks like this:
 ```html
 <tr>
   <td>BCOS</td>
-  <td><code>0x1f96</code> (8086)</td>
+  <td><code>0x8086</code> (32902)</td>
   <td><code>https://your-endpoint.example</code></td>
   <td>What it serves.</td>
 </tr>

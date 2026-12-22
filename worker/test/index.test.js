@@ -67,10 +67,10 @@ async function rpc(env, request) {
 }
 
 test("Worker reports the logical chain ID and forwards settlement calls", async () => {
-  const env = { ...createEnv(), BCOS_LOGICAL_CHAIN_ID: "8086", BSC_RPC_URL: "https://bsc-rpc.example/" };
+  const env = { ...createEnv(), BCOS_LOGICAL_CHAIN_ID: "32902", BSC_RPC_URL: "https://bsc-rpc.example/" };
 
   const chainId = await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] })).json();
-  assert.equal(chainId.result, "0x1f96");
+  assert.equal(chainId.result, "0x8086");
 
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -175,14 +175,22 @@ test("Worker runs the portable COM subset and rejects unsupported EVM calls", as
   const unsupported = await rpc(env, {
     jsonrpc: "2.0",
     id: 2,
-    method: "eth_sendRawTransaction",
-    params: ["0x"],
+    method: "eth_getProof",
+    params: ["0x1111111111111111111111111111111111111111", [], "latest"],
   });
   assert.deepEqual(await unsupported.json(), {
     jsonrpc: "2.0",
     id: 2,
     error: { code: -32601, message: "Method not found" },
   });
+
+  const malformed = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "eth_sendRawTransaction",
+    params: ["0x"],
+  });
+  assert.equal((await malformed.json()).error.code, -32602);
 });
 
 test("Worker decodes confirmed envelopes and distinguishes the logical sender from carrier submitter", async () => {

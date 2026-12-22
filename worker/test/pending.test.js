@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { handleRequest } from "../dist/index.js";
+
+// A short EIP-1559 envelope signed by the well-known development account
+// 0x70997970c51812dc3a010c7d01b50e0d17dc79c8 for the logical chain 8086.
+const SENDER = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
+const ENVELOPE = "0x02f86d82808680843b9aca008477359400830186a09433333333333333333333333333333333333333338080c080a09508f3a0e4b3ee25e7d7ee3c1200f84bb968350f4c0359209f0c1644d395ff32a02aad8046ebc58959f7a94cd987c649f93ca746e87086462379afbda868395331";
+
+function createEnv(overrides = {}) {
+  const pending = new Map();
+  const accounts = new Map([[SENDER, { balance: "1000000000000000000", nonce: "0", code: "0x" }]]);
+  const db = {
+    prepare(query) {
+      return {
+        values: [],
+        bind(...values) {
+          this.values = values;
+          return this;
+        },
+        async first() {
+          if (query.includes("FROM derived_state_meta")) return { logical_block_number: 1 };
+          if (query === "SELECT nonce, balance FROM accounts WHERE address = ?") {
+            return accounts.get(this.values[0]) ?? null;
+          }
+          throw new Error(`Unexpected SQL in pending test: ${query}`);
+        },
+        async all() {
+          if (query.includes("FROM pending_transactions")) {
+            return {
+              results: Array.from(pending.values()).slice(0, this.values[0] ?? 50),
+            };
+          }
+          throw new Error(`Unexpected SQL in pending test: ${query}`);
+        },
+        async run() {
+          if (query.startsWith("INSERT INTO pending_transactions")) {
+            const [hash, sender, recipient, nonce, gasLimit, maxFee, maxPriority, gasPrice, value, input, envelope, receivedAt] = this.values;
+            if (!pending.has(hash)) {
+              pending.set(hash, { hash, sender, recipient, nonce, gasLimit, maxFee, maxPriority, gasPrice, value, input, envelope, receivedAt });
+            }
+            return {};
+          }
+          throw new Error(`Unexpected SQL in pending test: ${query}`);
+        },
+      };
+    },
+  };
+  return {
+    DB: db,
+    BCOS_LOGICAL_CHAIN_ID: "32902",
+    BCOS_LOGICAL_SIGNERS: SENDER,
+    ...overrides,
+  };
+}
+
+async function rpc(env, request) {
+  return handleRequest(new Request("https://bcos.test/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(request),
+  }), env);
+}
+
+test("eth_sendRawTransaction queues a valid signed envelope for the relayer", async () => {
+  const env = createEnv();
+  const sent = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_sendRawTransaction",
+    params: [ENVELOPE],
+  });
+  const body = await sent.json();
+  assert.equal(body.error, undefined);
+  assert.match(body.result, /^0x[0-9a-f]{64}$/);
+
+  const pending = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "bcos_getPendingTransactions",
+    params: {},
+  });
+  const queued = (await pending.json()).result.transactions;
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].hash, body.result);
+  assert.equal(queued[0].from, SENDER);
+  assert.equal(queued[0].envelope, ENVELOPE);
+});
+
+test("eth_sendRawTransaction rejects an envelope for another chain", async () => {
+  const env = createEnv();
+  // A legacy envelope protected for chain 97.
+  const foreign = "0xf8646344773594008252089411111111111111111111111111111111111111117b8081e6a0f31aa0defcbf9b0cc7cfc94c3e2004851563d3dee43ba99e76bc6716f1506ffda00e5d7fffb651da695d383767d8656de08765525175ce0a839e948904b749e39c";
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_sendRawTransaction",
+    params: [foreign],
+  });
+  const body = await response.json();
+  assert.equal(body.error.code, -32000);
+});
+
+test("eth_sendRawTransaction rejects a nonce that does not match the chain", async () => {
+  const env = createEnv();
+  // A correctly signed envelope for the same account, but with nonce 1
+  // while the chain expects nonce 0.
+  const stale = "0x02f86d82808601843b9aca008477359400830186a09433333333333333333333333333333333333333338080c001a0211df10dea1d73b392f90f33a76508ba4df425624809e9c66f0d47b911e3c0e9a0418ddbc99847a415e962ad56a05978e451279e2a55552115b9d0798ae19fa7f0";
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_sendRawTransaction",
+    params: [stale],
+  });
+  const body = await response.json();
+  assert.equal(body.error.code, -32000);
+});
+
+test("eth_sendRawTransaction rejects a sender outside the logical chain", async () => {
+  const env = createEnv({ BCOS_LOGICAL_SIGNERS: "0x1111111111111111111111111111111111111111" });
+  const response = await rpc(env, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "eth_sendRawTransaction",
+    params: [ENVELOPE],
+  });
+  const body = await response.json();
+  assert.equal(body.error.code, -32000);
+});
+
+test("net_version and eth_syncing answer the way a wallet expects", async () => {
+  const env = createEnv();
+  const net = await (await rpc(env, { jsonrpc: "2.0", id: 1, method: "net_version", params: [] })).json();
+  assert.equal(net.result, "32902");
+  const syncing = await (await rpc(env, { jsonrpc: "2.0", id: 2, method: "eth_syncing", params: [] })).json();
+  assert.equal(syncing.result, false);
+});

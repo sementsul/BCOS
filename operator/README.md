@@ -1,6 +1,6 @@
 # Operator guide — running your own BCOS RPC
 
-This is the shortest path to a third-party RPC endpoint for Chain ID 8086.
+This is the shortest path to a third-party RPC endpoint for Chain ID 32902.
 Operators are not expected to read the source; the environment contract below
 is the whole interface.
 
@@ -11,7 +11,7 @@ is the whole interface.
 | `BCOS_ENGINE_JWT_SECRET` | yes | At least 32 characters. Authenticates the Engine API. |
 | `BCOS_RPC_HOST` | no | Defaults to `127.0.0.1`. |
 | `BCOS_RPC_PORT` | no | Defaults to `8545`. |
-| `BCOS_CHAIN_ID` | no | Defaults to `8086`. |
+| `BCOS_CHAIN_ID` | no | Defaults to `32902`. |
 | `BCOS_RPC_ALLOW_NON_LOOPBACK` | yes for public | Set to `true` to bind beyond loopback. |
 | `BCOS_GENESIS_ALLOCATIONS` | no | JSON map of address → wei balance for a dev genesis. |
 
@@ -60,6 +60,6 @@ curl -s -X POST http://127.0.0.1:8545/ \
   -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
 ```
 
-The response must be `0x1f96`. The status page in `operator/status-page.html`
+The response must be `0x8086`. The status page in `operator/status-page.html`
 polls a list of known endpoints and reports chain ID, latency and liveness, so
 users can pick a healthy mirror.

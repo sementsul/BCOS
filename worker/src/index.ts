@@ -12,6 +12,9 @@ import {
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
 import { deriveInboxState, loadDerivedState, parseLogicalSigners } from "./state-executor.js";
+import { SubscriptionHub } from "./subscriptions.js";
+
+export { SubscriptionHub };
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_GAS_LIMIT = 100_000n;
@@ -114,6 +117,15 @@ export default {
 
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
   const pathname = new URL(request.url).pathname;
+  if (pathname === "/ws") {
+    // The sockets of the chain live in one Durable Object, so every
+    // subscriber of the worker shares the same stream of derived blocks.
+    if (env.SUBSCRIPTION_HUB === undefined) {
+      return new Response("WebSocket subscriptions are not configured.", { status: 501 });
+    }
+    const id = env.SUBSCRIPTION_HUB.idFromName(`chain:${env.BCOS_LOGICAL_CHAIN_ID ?? "32902"}`);
+    return env.SUBSCRIPTION_HUB.get(id).fetch(request);
+  }
   if (pathname === "/probe") {
     if (request.method !== "POST") {
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -398,9 +410,16 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   if (request.method === "web3_clientVersion") {
     return "bcos-worker-rpc/0.1.0-emulator-subset";
   }
+  if (request.method === "net_version") {
+    // The decimal chain ID, as net_version is a legacy string method.
+    return (env.BCOS_LOGICAL_CHAIN_ID ?? "32902").replace(/^0x/i, "");
+  }
+  if (request.method === "eth_syncing") {
+    return false;
+  }
   if (request.method === "eth_chainId") {
     // The worker serves the logical chain, not the settlement chain.
-    const logicalChainId = env.BCOS_LOGICAL_CHAIN_ID ?? "8086";
+    const logicalChainId = env.BCOS_LOGICAL_CHAIN_ID ?? "32902";
     return toHexQuantity(BigInt(logicalChainId));
   }
   if (SETTLEMENT_METHODS.has(request.method)) {
@@ -477,6 +496,21 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
     ).bind(blockNumber).first<{ block_json: string }>();
     return row === null ? null : parseStoredEventData(row.block_json);
   }
+  if (request.method === "eth_getBlockByHash") {
+    const [hash, fullTransactions] = getExactPositionalParams(request.params, 2);
+    if (typeof fullTransactions !== "boolean") {
+      throw new RpcFailure(-32602, "The fullTransactions parameter must be a boolean.");
+    }
+    const parsedHash = parseInboxHash(hash);
+    const row = await env.DB.prepare(
+      "SELECT block_json FROM derived_blocks WHERE block_hash = ?",
+    ).bind(parsedHash).first<{ block_json: string }>();
+    return row === null ? null : parseStoredEventData(row.block_json);
+  }
+  if (request.method === "eth_sendRawTransaction") {
+    const [raw] = getExactPositionalParams(request.params, 1);
+    return submitLogicalTransaction(raw, env);
+  }
   if (request.method === "bcos_simulateCom") {
     return simulateCom(request.params);
   }
@@ -491,6 +525,9 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   }
   if (request.method === "bcos_executeArtifact") {
     return executeArtifact(request.params, env);
+  }
+  if (request.method === "bcos_getPendingTransactions") {
+    return getPendingTransactions(request.params, env);
   }
   if (request.method === "eth_getBalance") {
     const [address] = getPositionalParams(request.params, 2);
@@ -533,6 +570,122 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
     return value.toLowerCase();
   }
   throw new RpcFailure(-32601, "Method not found");
+}
+
+/**
+ * Accepts a signed logical transaction from a wallet and puts it into the
+ * queue that the relayer drains into the settlement chain.
+ *
+ * The worker never signs and never holds a key: it validates the envelope
+ * for the logical chain, checks that the sender belongs to the chain, and
+ * stores the raw bytes. A relayer takes the queue, pays the gas on BSC and
+ * publishes the envelope through `DosInbox.submitTransaction`; the envelope
+ * becomes canonical only when the indexer derives it. Resubmitting the same
+ * bytes is harmless: the hash is the key of the queue and the logical chain
+ * keeps one canonical occurrence.
+ */
+async function submitLogicalTransaction(rawValue: unknown, env: Env): Promise<string> {
+  const raw = parseHexBytes(rawValue, "rawTransaction");
+  if (raw.length === 0 || raw.length > 12_000) {
+    throw new RpcFailure(-32602, "The raw transaction must be 1 to 12000 bytes.");
+  }
+  if (!env.BCOS_LOGICAL_CHAIN_ID || !/^[1-9][0-9]*$/.test(env.BCOS_LOGICAL_CHAIN_ID)) {
+    throw new RpcFailure(-32000, "BCOS_LOGICAL_CHAIN_ID is not configured.");
+  }
+  const chainId = BigInt(env.BCOS_LOGICAL_CHAIN_ID);
+  if (chainId > MAX_U256) {
+    throw new RpcFailure(-32000, "BCOS_LOGICAL_CHAIN_ID exceeds 256 bits.");
+  }
+  let decoded: ReturnType<typeof decodeSignedTransaction>;
+  try {
+    decoded = decodeSignedTransaction(raw, chainId);
+  } catch (error) {
+    if (error instanceof TransactionDecodeError) {
+      throw new RpcFailure(-32000, `The transaction is not valid for chain ${chainId}: ${error.message}`);
+    }
+    throw error;
+  }
+  const logicalSigners = parseLogicalSigners(env.BCOS_LOGICAL_SIGNERS);
+  if (logicalSigners.size > 0 && !logicalSigners.has(decoded.sender.toLowerCase())) {
+    throw new RpcFailure(-32000, "The sender is not a member of the logical chain.");
+  }
+  const head = await env.DB.prepare(
+    "SELECT logical_block_number FROM derived_state_meta WHERE id = 1",
+  ).first<{ logical_block_number: number }>();
+  if ((head?.logical_block_number ?? 0) === 0) {
+    throw new RpcFailure(-32000, "The chain has not indexed a logical block yet.");
+  }
+  const sender = decoded.sender.toLowerCase();
+  const account = await env.DB.prepare(
+    "SELECT nonce, balance FROM accounts WHERE address = ?",
+  ).bind(sender).first<{ nonce: string; balance: string }>();
+  if (account !== null) {
+    const nonce = parseDatabaseUint(account.nonce, "nonce");
+    if (decoded.nonce !== nonce) {
+      throw new RpcFailure(
+        -32000,
+        `Nonce mismatch: the chain expects ${nonce}, the transaction carries ${decoded.nonce}.`,
+      );
+    }
+    const balance = parseDatabaseUint(account.balance, "balance");
+    const gasPrice = decoded.gasPrice ?? decoded.maxFeePerGas ?? 0n;
+    if (balance < decoded.gasLimit * gasPrice + decoded.value) {
+      throw new RpcFailure(-32000, "Insufficient balance for the transaction.");
+    }
+  }
+  await env.DB.prepare(
+    `INSERT INTO pending_transactions
+      (hash, sender, recipient, nonce, gas_limit, max_fee_per_gas, max_priority_fee_per_gas,
+       gas_price, value, input, envelope, received_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(hash) DO NOTHING`,
+  ).bind(
+    decoded.hash,
+    sender,
+    decoded.to,
+    decoded.nonce.toString(10),
+    decoded.gasLimit.toString(10),
+    decoded.maxFeePerGas === undefined ? null : decoded.maxFeePerGas.toString(10),
+    decoded.maxPriorityFeePerGas === undefined ? null : decoded.maxPriorityFeePerGas.toString(10),
+    decoded.gasPrice === undefined ? null : decoded.gasPrice.toString(10),
+    decoded.value.toString(10),
+    bytesToHex(decoded.data),
+    bytesToHex(raw),
+    Date.now(),
+  ).run();
+  return decoded.hash;
+}
+
+/**
+ * The queued logical transactions for the relayer. Each entry carries the
+ * exact envelope to publish, so the relayer never has to re-encode or sign
+ * anything.
+ */
+async function getPendingTransactions(
+  paramsValue: JsonRpcParams | undefined,
+  env: Env,
+): Promise<unknown> {
+  const params = getObjectParams(paramsValue);
+  const limit = params.limit === undefined ? 50 : parseSafeInteger(params.limit, "limit", 1000);
+  const rows = await env.DB.prepare(
+    `SELECT p.hash, p.sender, p.recipient, p.nonce, p.gas_limit, p.value, p.envelope, p.received_at
+     FROM pending_transactions p
+     LEFT JOIN derived_transactions d ON d.hash = p.hash
+     WHERE d.hash IS NULL
+     ORDER BY p.received_at ASC LIMIT ?`,
+  ).bind(limit).all<Record<string, string | number | null>>();
+  return {
+    transactions: rows.results.map((row) => ({
+      hash: row.hash,
+      from: row.sender,
+      to: row.recipient,
+      nonce: row.nonce,
+      gasLimit: row.gas_limit,
+      value: row.value,
+      envelope: row.envelope,
+      receivedAt: row.received_at,
+    })),
+  };
 }
 
 interface InboxEventRow {
@@ -926,11 +1079,18 @@ function getObjectParams(params: JsonRpcParams | undefined): Record<string, unkn
   return params;
 }
 
+/**
+ * The positional parameters of a read method. The trailing block tag is
+ * optional: a standard client omits it and means the latest state, and a
+ * tag other than `latest` is refused, because the worker serves the derived
+ * head only.
+ */
 function getPositionalParams(params: JsonRpcParams | undefined, length: number): unknown[] {
-  if (!Array.isArray(params) || params.length !== length) {
+  if (!Array.isArray(params) || params.length < length - 1 || params.length > length) {
     throw new RpcFailure(-32602, `Expected exactly ${length} positional parameters.`);
   }
-  if (params[length - 1] !== "latest") {
+  const tag = params.length === length ? params[length - 1] : undefined;
+  if (tag !== undefined && tag !== "latest") {
     throw new RpcFailure(-32602, "Only the latest indexed state is available.");
   }
   return params;

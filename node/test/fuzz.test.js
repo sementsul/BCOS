@@ -83,7 +83,7 @@ test("the transaction decoder rejects every malformed envelope without throwing 
   for (let attempt = 0; attempt < 300; attempt += 1) {
     const bytes = randomBytes(random, 1 + Math.floor(random() * 96));
     try {
-      decodeSignedTransaction(bytes, 8086n);
+      decodeSignedTransaction(bytes, 32902n);
     } catch (error) {
       assert.ok(
         error instanceof TransactionDecodeError,
@@ -98,7 +98,7 @@ test("the transaction decoder rejects a valid envelope from another chain", () =
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const bytes = randomBytes(random, 1 + Math.floor(random() * 96));
     try {
-      decodeSignedTransaction(bytes, 8086n);
+      decodeSignedTransaction(bytes, 32902n);
     } catch (error) {
       assert.ok(error instanceof TransactionDecodeError);
     }

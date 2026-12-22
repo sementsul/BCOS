@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RPC endpoints — BCOS</title>
-<meta name="description" content="Public RPC endpoints of chain 8086 and of the settlement chain.">
+<meta name="description" content="Public RPC endpoints of chain 32902 and of the settlement chain.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -19,10 +19,10 @@
 
 <div class="wrap">
   <div class="hero">
-    <span class="badge">endpoints · chain 8086 · BNB Smart Chain</span>
+    <span class="badge">endpoints · chain 32902 · BNB Smart Chain</span>
     <h1>Where to reach the network.</h1>
     <p class="lead">
-      The logical chain 8086 is served over an Ethereum shaped RPC. Its state
+      The logical chain 32902 is served over an Ethereum shaped RPC. Its state
       is derived from the transactions that BNB Smart Chain carries, so the
       settlement chain is reachable on its own endpoints as well.
     </p>
@@ -34,24 +34,32 @@
       <tr><th>Network</th><th>Chain ID</th><th>Endpoint</th><th>Notes</th></tr>
       <tr>
         <td>BCOS</td>
-        <td><code>0x1f96</code> (8086)</td>
+        <td><code>0x8086</code> (32902)</td>
         <td><code>https://8086.sementsulms.workers.dev</code></td>
         <td>Read and write. The state is derived from the settlement chain.</td>
+      </tr>
+      <tr>
+        <td>BCOS WebSocket</td>
+        <td><code>0x8086</code> (32902)</td>
+        <td><code>wss://8086.sementsulms.workers.dev/ws</code></td>
+        <td><code>eth_subscribe</code> with <code>newHeads</code> and <code>logs</code>.</td>
       </tr>
     </table>
     <p class="note">
       The endpoint serves the logical chain: the accounts, the storage and the
-      contracts of chain 8086, including <code>eth_call</code> against a
+      contracts of chain 32902, including <code>eth_call</code> against a
       contract of the chain. A call to a contract of the settlement chain,
       such as the inbox, is passed on to BNB Smart Chain.
     </p>
     <table>
-      <tr><th>Contract of chain 8086</th><th>Address</th></tr>
+      <tr><th>Contract of chain 32902</th><th>Address</th></tr>
       <tr><td><code>USDT.COM</code></td><td><code>0x2d18185df25D7C429127e8Fa45169298aAD09DD2</code></td></tr>
       <tr><td><code>POOL.COM</code></td><td><code>0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295</code></td></tr>
+      <tr><td><code>MULTICALL.COM</code></td><td><code>0x6ec161aC42cb219dA0870E949CaE9a2302CbDE50</code></td></tr>
+      <tr><td><code>ROUTER.COM</code></td><td><code>0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384</code></td></tr>
     </table>
     <p class="note">
-      Add a row to the table above for every endpoint that serves chain 8086.
+      Add a row to the table above for every endpoint that serves chain 32902.
       Keep the addresses of the settlement chain in the table below.
     </p>
   </section>
@@ -87,7 +95,7 @@
     </p>
     <code class="block">&lt;tr&gt;
   &lt;td&gt;BCOS&lt;/td&gt;
-  &lt;td&gt;&lt;code&gt;0x1f96&lt;/code&gt; (8086)&lt;/td&gt;
+  &lt;td&gt;&lt;code&gt;0x8086&lt;/code&gt; (32902)&lt;/td&gt;
   &lt;td&gt;&lt;code&gt;https://your-endpoint.example&lt;/code&gt;&lt;/td&gt;
   &lt;td&gt;What it serves.&lt;/td&gt;
 &lt;/tr&gt;</code>
@@ -102,16 +110,17 @@
     <h2>How a wallet connects</h2>
     <p>
       A wallet adds the network by hand. The chain ID is
-      <code>0x1f96</code>, the endpoint is the address of the logical chain,
+      <code>0x8086</code>, the endpoint is the address of the logical chain,
       and the currency is the native asset of the settlement chain. A
       transaction that a wallet signs is carried by BNB Smart Chain, and the
-      result shows up on chain 8086 once the indexer has derived it.
+      result shows up on chain 32902 once the indexer has derived it.
     </p>
     <table>
       <tr><th>Field</th><th>Value</th></tr>
       <tr><td>Network name</td><td><code>BCOS</code></td></tr>
-      <tr><td>Chain ID</td><td><code>0x1f96</code> (8086)</td></tr>
+      <tr><td>Chain ID</td><td><code>0x8086</code> (32902)</td></tr>
       <tr><td>RPC URL</td><td><code>https://8086.sementsulms.workers.dev</code></td></tr>
+      <tr><td>WebSocket URL</td><td><code>wss://8086.sementsulms.workers.dev/ws</code></td></tr>
       <tr><td>Currency</td><td>The native asset of BNB Smart Chain</td></tr>
       <tr><td>Block explorer</td><td><a href="https://bscscan.com">BscScan</a>, for the settlement chain</td></tr>
     </table>

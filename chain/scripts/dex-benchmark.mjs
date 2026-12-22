@@ -1,4 +1,4 @@
-// The cost of the pool of chain 8086, measured against the public endpoint.
+// The cost of the pool of chain 32902, measured against the public endpoint.
 //
 //   node chain/scripts/dex-benchmark.mjs [--rpc <url>]
 //
@@ -15,6 +15,7 @@ for (let index = 0; index < args.length; index += 1) {
 
 const REPO = new URL("../../", import.meta.url);
 const POOL = process.env.DEX_POOL_ADDRESS ?? "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295";
+const ROUTER = process.env.DEX_ROUTER_ADDRESS ?? "0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384";
 const USDT = process.env.DEX_USDT_ADDRESS ?? "0x2d18185df25D7C429127e8Fa45169298aAD09DD2";
 const OWNER = process.env.DEX_PROVIDER ?? "0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd";
 const SWAP_AMOUNT = 10_000_000_000_000_000n;
@@ -43,6 +44,7 @@ const gasPrice = BigInt(feeData === "0x0" ? 0 : feeData);
 const rows = [];
 rows.push(["USDT.COM, bytes", usdtCode.length]);
 rows.push(["POOL.COM, bytes", poolCode.length]);
+rows.push(["ROUTER.COM, bytes", fs.readFileSync(new URL("contracts/dex/ROUTER.COM", REPO)).length]);
 
 const estimates = [
   ["getReserves()", selector("getReserves()"), []],
@@ -54,16 +56,20 @@ for (const [name, data, args] of estimates) {
   rows.push([`${name}, gas`, Number(BigInt(estimate)).toLocaleString("en-US")]);
 }
 
-const swapGas = BigInt(await rpc("eth_estimateGas", [
+const swapGas = await rpc("eth_estimateGas", [
   { to: POOL, from: OWNER, data: selector("swapExactBnbForUsdt(uint256)") + SWAP_AMOUNT.toString(16).padStart(64, "0") },
   "latest",
-]));
+]);
+rows.push(["swapExactUsdtForBnb(uint256), gas", Number(BigInt(await rpc("eth_estimateGas", [
+  { to: ROUTER, from: OWNER, data: selector("swapExactUsdtForBnb(uint256)") + (10n ** 18n).toString(16).padStart(64, "0") },
+  "latest",
+]))).toLocaleString("en-US")]);
 const price = await rpc("eth_gasPrice", []).catch(() => null);
 const pricePerGas = price === null ? gasPrice : BigInt(price);
 rows.push(["gas price of the settlement chain, gwei", ethers.formatUnits(pricePerGas, 9)]);
-rows.push(["swap, BNB", ethers.formatEther(swapGas * pricePerGas)]);
+rows.push(["swap, BNB", ethers.formatEther(BigInt(swapGas) * pricePerGas)]);
 
-console.log(`chain 8086 at ${rpcUrl} (chain ID ${chainId})\n`);
+console.log(`chain 32902 at ${rpcUrl} (chain ID ${chainId})\n`);
 for (const [name, value] of rows) {
   console.log(`${name.padEnd(42)} ${value}`);
 }

@@ -1,4 +1,4 @@
-# Threat model — BCOS / Chain ID 8086
+# Threat model — BCOS / Chain ID 32902
 
 This document describes who is trusted for what, and how each trust boundary
 is enforced in code today. It is preparation for an external security audit,
@@ -120,7 +120,7 @@ than force-fixed.
 ## Audit readiness checklist
 
 - [x] Deterministic, documented execution semantics.
-- [x] Signed-transaction domain separation (chain ID 8086).
+- [x] Signed-transaction domain separation (chain ID 32902).
 - [x] Replay protection in the inbox indexer and the bridge.
 - [x] Re-entrancy guard on cross-contract calls.
 - [x] Transaction-level rollback with nested state transactions.

@@ -553,7 +553,7 @@ test("caches read-only account lookups in the isolate", async () => {
     nonce: "0",
     code: "0x",
   });
-  const env = { ...createEnv(db), BCOS_LOGICAL_CHAIN_ID: "8086" };
+  const env = { ...createEnv(db), BCOS_LOGICAL_CHAIN_ID: "32902" };
   const body = JSON.stringify({
     jsonrpc: "2.0",
     id: 1,
@@ -600,10 +600,10 @@ test("rejects logs whose block hash is not canonical", async () => {
   assert.equal(db.checkpoints.size, 0);
 });
 
-test("accepts a carrier envelope produced by a wallet signature for chain 8086", async () => {
+test("accepts a carrier envelope produced by a wallet signature for chain 32902", async () => {
   // Produced by `chain/scripts/e2e-carrier.cjs`: a wallet signs the logical
   // transaction, the relayer publishes it through DosInbox.submitTransaction.
-  const envelope = "0x02f86d821f9680843b9aca008477359400830186a09433333333333333333333333333333333333333338080c080a098d6701febbca1fa0426412c2d4cab62c3341cfe1b43f8478fec0bc99449d463a01087deb107a736de96cb3a083de03315bfcbeb376da2acd893270d43abdc5910";
+  const envelope = "0x02f86d82808680843b9aca008477359400830186a09433333333333333333333333333333333333333338080c080a09508f3a0e4b3ee25e7d7ee3c1200f84bb968350f4c0359209f0c1644d395ff32a02aad8046ebc58959f7a94cd987c649f93ca746e87086462379afbda868395331";
   const logicalHash = keccak256Hex(Uint8Array.from(Buffer.from(envelope.slice(2), "hex")));
   const sender = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
   const senderTopic = `0x${"0".repeat(24)}${sender.slice(2)}`;
@@ -635,7 +635,7 @@ test("accepts a carrier envelope produced by a wallet signature for chain 8086",
     event_data: JSON.stringify({ sender, envelope }),
   });
 
-  const result = await deriveInboxState(db, "8086");
+  const result = await deriveInboxState(db, "32902");
   assert.equal(result.transactions, 1);
   assert.equal(result.receipts, 1);
   assert.equal(result.logicalBlocks, 1);
@@ -644,7 +644,7 @@ test("accepts a carrier envelope produced by a wallet signature for chain 8086",
 test("leaves out the envelopes of an account outside the logical chain", async () => {
   // A signed envelope proves who signed it, not that the signer belongs to
   // the chain. The worker only follows the accounts of the chain.
-  const envelope = "0x02f86d821f9680843b9aca008477359400830186a09433333333333333333333333333333333333333338080c080a098d6701febbca1fa0426412c2d4cab62c3341cfe1b43f8478fec0bc99449d463a01087deb107a736de96cb3a083de03315bfcbeb376da2acd893270d43abdc5910";
+  const envelope = "0x02f86d82808680843b9aca008477359400830186a09433333333333333333333333333333333333333338080c080a09508f3a0e4b3ee25e7d7ee3c1200f84bb968350f4c0359209f0c1644d395ff32a02aad8046ebc58959f7a94cd987c649f93ca746e87086462379afbda868395331";
   const logicalHash = keccak256Hex(Uint8Array.from(Buffer.from(envelope.slice(2), "hex")));
   const sender = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
   const senderTopic = `0x${"0".repeat(24)}${sender.slice(2)}`;
@@ -672,11 +672,11 @@ test("leaves out the envelopes of an account outside the logical chain", async (
     event_data: JSON.stringify({ sender, envelope }),
   });
 
-  const followed = await deriveInboxState(db, "8086", sender);
+  const followed = await deriveInboxState(db, "32902", sender);
   assert.equal(followed.transactions, 1);
   assert.equal(followed.logicalBlocks, 1);
 
-  const foreign = await deriveInboxState(db, "8086", "0x1111111111111111111111111111111111111111");
+  const foreign = await deriveInboxState(db, "32902", "0x1111111111111111111111111111111111111111");
   // The envelope is still in the inbox, but it is not part of the chain, so
   // nothing is derived from it.
   assert.equal(foreign.receipts, 0);

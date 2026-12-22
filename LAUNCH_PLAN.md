@@ -151,8 +151,8 @@ excuse for an operator to run one:
 - A public node status page that polls a list of known endpoints and reports
   `eth_chainId` plus latency, so operators can see uptime and users can pick a
   healthy mirror. **Done:** `operator/status-page.html`, which treats an
-  endpoint as healthy only when it answers `0x1f96`.
-- A machine-readable `spec/eip155-8086.json` chain-list entry (already written,
+  endpoint as healthy only when it answers `0x8086` (32902).
+- A machine-readable `spec/eip155-32902.json` chain-list entry (already written,
   still needs a real public RPC URL before it can be submitted upstream).
 
 ## Recommended order

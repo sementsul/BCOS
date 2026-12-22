@@ -16,7 +16,7 @@ const { ethers, network } = require("hardhat");
 async function main() {
   const inboxAddress = process.env.DOS_INBOX_ADDRESS;
   const envelopePath = process.env.BCOS_ENVELOPE_PATH;
-  const expectedChainId = process.env.BCOS_LOGICAL_CHAIN_ID ?? "8086";
+  const expectedChainId = process.env.BCOS_LOGICAL_CHAIN_ID ?? "32902";
 
   if (!process.env.DEPLOYER_PRIVATE_KEY) {
     throw new Error("Set DEPLOYER_PRIVATE_KEY for the carrier submitter, not for the user.");

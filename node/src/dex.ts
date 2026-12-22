@@ -44,8 +44,14 @@ export function createDexRuntime(dex: BcosDex): DexRuntime {
             dex.initializePair(addressOf(argument(0)), addressOf(argument(1)), transaction);
             return { ok: true, result: 0n, second: 0n, logs: [] };
           case 2:
-            dex.mintUsdt(addressOf(argument(0)), amountOf(argument(1)), transaction);
-            return { ok: true, result: 0n, second: 0n, logs: [] };
+            return {
+              ok: true,
+              result: 0n,
+              second: 0n,
+              logs: dex
+                .mintUsdt(addressOf(argument(0)), amountOf(argument(1)), transaction)
+                .logs.map((log) => toEvmLog(log)),
+            };
           case 3:
             return {
               ok: true,
@@ -144,6 +150,19 @@ export function createDexRuntime(dex: BcosDex): DexRuntime {
           }
           case 14:
             return { ok: true, result: dex.getSlot0(transaction), second: 0n, logs: [] };
+          case 15: {
+            const swapped = dex.swapExactUsdtForBnb(
+              request.sender,
+              amountOf(argument(0)),
+              transaction,
+            );
+            return {
+              ok: true,
+              result: swapped.amountOut,
+              second: 0n,
+              logs: swapped.logs.map((log) => toEvmLog(log)),
+            };
+          }
           default:
             return { ok: false, result: 0n, second: 0n, logs: [] };
         }
@@ -176,13 +195,27 @@ export class BcosDex {
     });
   }
 
-  mintUsdt(to: string, amount: bigint, transaction?: StateTransaction): void {
-    this.run(transaction, (tx) => {
+  mintUsdt(
+    to: string,
+    amount: bigint,
+    transaction?: StateTransaction,
+  ): { logs: readonly BcosDexLog[] } {
+    return this.run(transaction, (tx) => {
       const address = normalizeAddress(to);
       const balance = this.usdtBalance(tx, address) + amount;
       tx.setStorage(this.usdtAddress, usdtBalanceSlot(address), u256Word(balance));
       const supply = this.usdtTotalSupplyInTransaction(tx) + amount;
       tx.setStorage(this.usdtAddress, usdtSupplySlot(), u256Word(supply));
+      return {
+        logs: [
+          transferLog(
+            this.usdtAddress,
+            "0x0000000000000000000000000000000000000000",
+            address,
+            amount,
+          ),
+        ],
+      };
     });
   }
 
@@ -287,7 +320,7 @@ export class BcosDex {
       this.setLpBalance(tx, owner, this.lpBalance(tx, owner) + minted.liquidity);
       return {
         liquidity: minted.liquidity,
-        logs: [mintLog(this.poolAddress, owner, minted.liquidity)],
+        logs: [mintLog(this.poolAddress, owner, amount0, amount1)],
       };
     });
   }
@@ -320,6 +353,40 @@ export class BcosDex {
     });
   }
 
+  /**
+   * The other direction of the swap: the token goes in and the native asset
+   * comes out. A bot that finds the pool above the external price sells the
+   * token into it, which is the direction the first shape of the pool could
+   * not express.
+   */
+  swapExactUsdtForBnb(
+    seller: string,
+    amountIn: bigint,
+    transaction?: StateTransaction,
+  ): { amountOut: bigint; logs: readonly BcosDexLog[] } {
+    return this.run(transaction, (tx) => {
+      const owner = normalizeAddress(seller);
+      const reserves = this.getReservesInTransaction(tx);
+      const amountOut = getAmountOut(amountIn, reserves.reserve1, reserves.reserve0);
+      if (amountOut === 0n) throw new RangeError("Swap produces zero BNB.");
+      const usdt = this.usdtBalance(tx, owner);
+      if (usdt < amountIn) throw new RangeError("Insufficient USDT balance.");
+
+      this.setUsdtBalance(tx, owner, usdt - amountIn);
+      this.setUsdtBalance(tx, this.poolAddress, this.usdtBalance(tx, this.poolAddress) + amountIn);
+      tx.transfer(this.poolAddress, owner, amountOut);
+      tx.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 - amountOut));
+      tx.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 + amountIn));
+      return {
+        amountOut,
+        logs: [
+          swapLog(this.poolAddress, owner, amountIn, amountOut, "usdtForBnb"),
+          syncLog(this.poolAddress, reserves.reserve0 - amountOut, reserves.reserve1 + amountIn),
+        ],
+      };
+    });
+  }
+
   removeLiquidity(
     provider: string,
     liquidity: bigint,
@@ -342,7 +409,7 @@ export class BcosDex {
       return {
         amount0: amounts.amountA,
         amount1: amounts.amountB,
-        logs: [burnLog(this.poolAddress, address, liquidity)],
+        logs: [burnLog(this.poolAddress, address, amounts.amountA, amounts.amountB)],
       };
     });
   }
@@ -489,8 +556,21 @@ function wordU256(value: string): bigint {
   return BigInt(value);
 }
 
-function mintLog(address: string, provider: string, liquidity: bigint): BcosDexLog {
-  return { address, topics: [keccak256Hex(new TextEncoder().encode("Mint(address,uint256)"))], data: encodeDexLog(provider, liquidity) };
+/**
+ * The events of the pair in the shape of a Uniswap-V2 pair, so that the
+ * indexers and bots that follow a Solidity pair read the logs of the DOS
+ * pool without a special case: the provider or the trader is indexed, the
+ * amounts are the data of the event.
+ */
+function mintLog(address: string, provider: string, amount0: bigint, amount1: bigint): BcosDexLog {
+  return {
+    address,
+    topics: [
+      keccak256Hex(new TextEncoder().encode("Mint(address,uint256,uint256)")),
+      addressTopic(provider),
+    ],
+    data: encodeDexLog(amount0, amount1),
+  };
 }
 
 /**
@@ -533,12 +613,48 @@ function addressTopic(address: string): string {
   return `0x${"0".repeat(24)}${normalizeAddress(address).slice(2)}`;
 }
 
-function burnLog(address: string, provider: string, liquidity: bigint): BcosDexLog {
-  return { address, topics: [keccak256Hex(new TextEncoder().encode("Burn(address,uint256)"))], data: encodeDexLog(provider, liquidity) };
+function burnLog(
+  address: string,
+  provider: string,
+  amount0: bigint,
+  amount1: bigint,
+): BcosDexLog {
+  return {
+    address,
+    topics: [
+      keccak256Hex(new TextEncoder().encode("Burn(address,uint256,uint256,address)")),
+      addressTopic(provider),
+      addressTopic(provider),
+    ],
+    data: encodeDexLog(amount0, amount1),
+  };
 }
 
-function swapLog(address: string, buyer: string, amountIn: bigint, amountOut: bigint): BcosDexLog {
-  return { address, topics: [keccak256Hex(new TextEncoder().encode("Swap(address,uint256,uint256,address,uint256)"))], data: encodeDexLog(buyer, amountIn, amountOut) };
+function swapLog(
+  address: string,
+  trader: string,
+  amountIn: bigint,
+  amountOut: bigint,
+  direction: "bnbForUsdt" | "usdtForBnb" = "bnbForUsdt",
+): BcosDexLog {
+  // The pair is the native asset (reserve0) and the token (reserve1). The
+  // four amounts are in the order of the pair, so a bot reads the direction
+  // from the event itself.
+  const bnbForUsdt = direction === "bnbForUsdt";
+  return {
+    address,
+    topics: [
+      keccak256Hex(new TextEncoder().encode("Swap(address,uint256,uint256,uint256,uint256,address)")),
+      addressTopic(trader),
+      addressTopic(trader),
+    ],
+    data: encodeDexLog(
+      bnbForUsdt ? amountIn : 0n,
+      bnbForUsdt ? 0n : amountIn,
+      bnbForUsdt ? 0n : amountOut,
+      bnbForUsdt ? amountOut : 0n,
+    ),
+  };
 }
 
 function syncLog(address: string, reserve0: bigint, reserve1: bigint): BcosDexLog {

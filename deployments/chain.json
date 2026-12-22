@@ -1,12 +1,17 @@
 {
   "name": "BCOS",
-  "chain": "8086",
-  "icon": "https://sementsul.github.io/BCOS/icon.png",
+  "chain": "BCOS",
   "rpc": [
-    "https://8086.sementsulms.workers.dev"
+    "https://8086.sementsulms.workers.dev",
+    "wss://8086.sementsulms.workers.dev/ws"
   ],
   "features": [
-    "eth_getLogs"
+    {
+      "name": "EIP155"
+    },
+    {
+      "name": "EIP1559"
+    }
   ],
   "faucets": [],
   "nativeCurrency": {
@@ -16,8 +21,8 @@
   },
   "infoURL": "https://sementsul.github.io/BCOS/",
   "shortName": "bcos",
-  "chainId": 8086,
-  "networkId": 8086,
+  "chainId": 32902,
+  "networkId": 32902,
   "slip44": 714,
   "explorers": [
     {
@@ -41,6 +46,27 @@
       }
     },
     "USDT": "0x2d18185df25D7C429127e8Fa45169298aAD09DD2",
-    "pool": "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295"
+    "pool": "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295",
+    "router": "0x9CbeAc5c9ABABE037CCaa0e6Be8E532A88297384",
+    "routerArtifact": "ROUTER@1.0.0",
+    "routerArtifactBlock": 140880846,
+    "routerBytes": 77,
+    "poolArtifact": "POOL@1.1.0",
+    "poolArtifactBlock": 140863858,
+    "poolBytes": 327,
+    "history": {
+      "chainId": 32902,
+      "envelopes": [
+        { "nonce": 0, "logicalHash": "0x97d27cfee85c76113e97fd175656ad6597c946de006a3f917ec5f6f568be6ef2", "bscBlock": 140863869 },
+        { "nonce": 1, "logicalHash": "0x01edd4fb0f0ce81d4e0cdbd4feae75caec5ade05cc0d4f2754719af2fe2f9f8e", "bscBlock": 140863879 },
+        { "nonce": 2, "logicalHash": "0x4f639a248f8d66e705da3334b8df2a86c0f9b493ad432d3cc2c116930ff71c42", "bscBlock": 140863890 },
+        { "nonce": 3, "logicalHash": "0xb373b07486bb08fc19df8099ba5b59054b5a87dbe5ae80e1056e95b84fbdc997", "bscBlock": 140863901 },
+        { "nonce": 4, "logicalHash": "0x6ed328392d818876e8628b2049512cc02ab44526484a93e6cbbf2fbdb617e668", "bscBlock": 140863911 },
+        { "nonce": 5, "logicalHash": "0xb6ef38adf3a3055e9b79c231a5051d92f162f878739a986b4b8a576e02114f6a", "bscBlock": 140863922 },
+        { "nonce": 6, "logicalHash": "0x67929d01890eec11d4ae9c4e940c43d6742a300dbb1651f2e79204d40aceef96", "bscBlock": 140863934 },
+        { "nonce": 7, "logicalHash": "0x6c83cbe8b9fac8c340b1b0b0286b223458d75d714f1e538e42b590784a34676a", "bscBlock": 140869517 },
+        { "nonce": 8, "logicalHash": "0x858941bb7fc6d01c3a3f57303c8e9b1b7a9b406c45ac1cb048d9cd692df3b5d2", "bscBlock": 140880858 }
+      ]
+    }
   }
 }

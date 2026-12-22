@@ -16,7 +16,7 @@
     "sourceChainId": {
       "type": "integer",
       "minimum": 1,
-      "description": "Chain ID of the finalized source chain (97 = BSC, 8453 = Base, 8086 = BCOS)."
+      "description": "Chain ID of the finalized source chain (97 = BSC, 8453 = Base, 32902 = BCOS)."
     },
     "sourceBlockHash": {
       "type": "string",

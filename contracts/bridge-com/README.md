@@ -6,7 +6,7 @@ holds the fixed addresses of the system area and the macros for the calls.
 
 ## The deposit contract
 
-`DEPOSIT.asm` locks a deposit on chain 8086. The value that comes with the
+`DEPOSIT.asm` locks a deposit on chain 32902. The value that comes with the
 call stays in the contract, and the contract announces the deposit with an
 event, so that a relayer can find it without reading the whole state.
 

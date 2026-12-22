@@ -21,7 +21,7 @@ function parseHex(value, name, { even = false } = {}) {
 
 function main() {
   const args = process.argv.slice(2);
-  const options = { chainId: 8086 };
+  const options = { chainId: 32902 };
   let binPath;
   let inputHex;
   let gasLimit = 100_000n;

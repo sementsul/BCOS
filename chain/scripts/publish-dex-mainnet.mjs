@@ -2,25 +2,46 @@
 //
 // The DOS programs never run on BSC: the settlement chain carries their
 // bytes as artifacts and their history as signed envelopes, and the logical
-// chain 8086 executes them. This script writes both.
+// chain 32902 executes them. This script writes both.
 //
-//   DEPLOIER_PRIVATE_KEY  the key that pays the gas on BSC mainnet
-//   DOS_INBOX_ADDRESS    the inbox of the settlement chain
-//   BSC_MAINNET_RPC_URL  the endpoint of BSC mainnet
-//   DOS_LOGICAL_CHAIN_ID the chain of the logical transactions, 8086
+//   DEPLOYER_PRIVATE_KEY  the key that pays the gas on BSC mainnet
+//   DOS_INBOX_ADDRESS     the inbox of the settlement chain
+//   BSC_MAINNET_RPC_URL   the endpoint of BSC mainnet
+//   DOS_LOGICAL_CHAIN_ID  the chain of the logical transactions, 32902
+//   BCOS_RPC_URL          the logical endpoint, for the history guard
+//   DEX_PUBLISH_HISTORY   "1" to publish the history even when the chain has
+//                         already executed envelopes of the owner
 //
 // Usage:
 //   node chain/scripts/publish-dex-mainnet.mjs
+//
+// The history of mainnet was published before this script learned the
+// version 1.1.0 of the pool: the 201-byte pool of 1.0.0, the mint, the
+// initialize, the addLiquidity and the swap are already in the inbox, and
+// the 327-byte pool of 1.1.0 was added by the migration to chain ID 32902.
+// A rerun would publish the 327-byte pool under the old artifact ID 1.0.0
+// (the inbox would silently ignore the new bytes and the hash would not
+// match the old publication) and would spend BSC gas on envelopes with
+// logical nonces the chain has already used. The script therefore:
+//
+//   1. publishes the pool as POOL@1.1.0 (DEX_POOL_VERSION overrides it);
+//   2. skips every artifact chunk that is already published;
+//   3. skips the history when the owner of the pool has a non-zero nonce on
+//      the logical chain, unless DEX_PUBLISH_HISTORY=1 is set explicitly.
 import fs from "node:fs";
 import { ethers } from "ethers";
 
 const RPC = process.env.BSC_MAINNET_RPC_URL ?? "https://bsc-dataseed.binance.org";
 const INBOX = process.env.DOS_INBOX_ADDRESS ?? "0x7678891dabd35E3ce41814702DA2AcFF49accF8C";
-const LOGICAL_CHAIN_ID = BigInt(process.env.DOS_LOGICAL_CHAIN_ID ?? "8086");
+const LOGICAL_CHAIN_ID = BigInt(process.env.DOS_LOGICAL_CHAIN_ID ?? "32902");
+const BCOS_RPC = process.env.BCOS_RPC_URL ?? "https://8086.sementsulms.workers.dev";
 const REPO = new URL("../../", import.meta.url);
 
-const privateKey = process.env.DEPLOIER_PRIVATE_KEY ?? process.env.DEPLOYER_PRIVATE_KEY;
-if (!privateKey) throw new Error("Set DEPLOIER_PRIVATE_KEY: the key that pays the gas.");
+const USDT_VERSION = "1.0.0";
+const POOL_VERSION = process.env.DEX_POOL_VERSION ?? "1.1.0";
+
+const privateKey = process.env.DEPLOYER_PRIVATE_KEY ?? process.env.DEPLOIER_PRIVATE_KEY;
+if (!privateKey) throw new Error("Set DEPLOYER_PRIVATE_KEY: the key that pays the gas.");
 
 const provider = new ethers.JsonRpcProvider(RPC);
 const wallet = new ethers.Wallet(privateKey, provider);
@@ -46,6 +67,24 @@ function encode(signature, args = []) {
   return selector(signature) + coder.encode(types, args).slice(2);
 }
 
+async function logicalNonce() {
+  const response = await fetch(BCOS_RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "eth_getTransactionCount",
+      params: [OWNER, "latest"],
+    }),
+  });
+  const payload = await response.json();
+  if (payload.error !== undefined) {
+    throw new Error(`The logical chain refused eth_getTransactionCount: ${payload.error.message}`);
+  }
+  return BigInt(payload.result);
+}
+
 async function publishArtifact(name, version, path) {
   const file = fs.readFileSync(new URL(path, REPO));
   const artifactId = ethers.keccak256(ethers.toUtf8Bytes(`${name}@${version}`));
@@ -55,8 +94,20 @@ async function publishArtifact(name, version, path) {
     `артефакт ${name}@${version}: ${file.length} Б, чанков ${chunkCount}, ` +
     `id ${artifactId}, hash ${artifactHash}`,
   );
-  const inbox = new ethers.Contract(INBOX, ["function publishArtifact(bytes32,bytes32,uint32,uint32,bytes)"], wallet);
-  for (let index = 0; index < chunkCount; index += 1) {
+  const inbox = new ethers.Contract(
+    INBOX,
+    [
+      "function publishArtifact(bytes32,bytes32,uint32,uint32,bytes)",
+      "function publishedChunks(bytes32) view returns (uint32)",
+    ],
+    wallet,
+  );
+  const published = Number(await inbox.publishedChunks(artifactId));
+  if (published >= chunkCount) {
+    console.log(`   все ${chunkCount} чанков уже опубликованы, публикация пропущена`);
+    return { artifactId, artifactHash };
+  }
+  for (let index = published; index < chunkCount; index += 1) {
     const chunk = file.subarray(index * 12_000, Math.min((index + 1) * 12_000, file.length));
     const receipt = await (
       await inbox.publishArtifact(artifactId, artifactHash, index, chunkCount, chunk)
@@ -96,10 +147,19 @@ console.log("баланс:", ethers.formatEther(await provider.getBalance(wallet
 console.log("инбокс:", INBOX);
 
 console.log("\n=== артефакты контрактов ===");
-await publishArtifact("USDT", "1.0.0", "contracts/dex/USDT.COM");
-await publishArtifact("POOL", "1.0.0", "contracts/dex/POOL.COM");
+await publishArtifact("USDT", USDT_VERSION, "contracts/dex/USDT.COM");
+await publishArtifact("POOL", POOL_VERSION, "contracts/dex/POOL.COM");
 
-console.log("\n=== история пула на цепи 8086 ===");
+const nonce = await logicalNonce();
+if (nonce > 0n && process.env.DEX_PUBLISH_HISTORY !== "1") {
+  console.log(
+    `\n=== история пула пропущена: владелец ${OWNER} уже исполнил ${nonce} транзакций на цепи ${LOGICAL_CHAIN_ID} ===`,
+  );
+  console.log("DEX_PUBLISH_HISTORY=1 включает публикацию истории явно.");
+  process.exit(0);
+}
+
+console.log("\n=== история пула на цепи 32902 ===");
 const usdtCode = "0x" + fs.readFileSync(new URL("contracts/dex/USDT.COM", REPO)).toString("hex");
 const poolCode = "0x" + fs.readFileSync(new URL("contracts/dex/POOL.COM", REPO)).toString("hex");
 

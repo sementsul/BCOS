@@ -2,7 +2,7 @@
 
 ## Objective
 
-Build Chain ID `8086` as a deterministic network whose contracts are DOS `.COM`
+Build Chain ID `32902` as a deterministic network whose contracts are DOS `.COM`
 programs. Use BNB Smart Chain as settlement/data availability. Do not add EVM
 bytecode execution. MetaMask compatibility means signed native transactions and
 an Ethereum-style RPC surface only.
@@ -33,7 +33,7 @@ environment; say so if asked.
 - A `.COM` program starts at `PSP:0100`. The PSP is a 256-byte structure;
   DOS programs do not receive EVM calldata or a EVM ABI.
 - The portable INT 60h API covers functions `01h` through `0Bh`, plus
-  `0Ch` for a chain-ID word (`8086`) and `0Dh` for the accounting of the
+  `0Ch` for a chain-ID word (`32902`) and `0Dh` for the accounting of the
   exchange. `AH=05h` does not contain the chain ID;
   use `AH=0Ch` for a versioned chain domain.
 - The exchange call `AH=0Dh` takes the calldata of the call with its first
@@ -71,7 +71,7 @@ port accesses, and recent trace.
 ## Network protocol constraints
 
 - BCOS logical transactions are signed EVM-style Legacy or EIP-1559 envelopes
-  validated by chain ID `8086`.
+  validated by chain ID `32902`.
 - A production bridge must wait for finalized BSC proofs and must never mint
   from an arbitrary relayer claim, unfinalized event or transaction hash.
 - The current `DosInbox` contract publishes signed envelopes and snapshot
