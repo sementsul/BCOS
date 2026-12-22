@@ -43,10 +43,10 @@ async function main() {
   const data = programFile
     ? `0x${fs.readFileSync(path.resolve(programFile)).toString("hex")}`
     : callData;
-  const to = programFile
-    ? "0x0000000000000000000000000000000000000000"
-    : process.env.DOS_CALL_TO;
-  if (!to) throw new Error("Set DOS_CALL_TO for a call.");
+  // A deployment carries an empty recipient: the logical chain reads that
+  // as a contract creation and takes the program as the data.
+  const to = programFile ? null : process.env.DOS_CALL_TO;
+  if (!programFile && !to) throw new Error("Set DOS_CALL_TO for a call.");
 
   const wallet = new ethers.Wallet(privateKey, ethers.provider);
   const transaction = {
