@@ -128,31 +128,37 @@ async function main() {
     destinationNonce: BigInt(values.BRIDGE_DESTINATION_NONCE),
   };
 
-  // 1. Anchor the block of the deposit on the settlement chain.
-  const domain = await bridge.MESSAGE_DOMAIN();
-  const localChainId = await bridge.localChainId();
-  const remoteChainId = await bridge.remoteChainId();
-  const anchorDigest = ethers.keccak256(
-    ethers.AbiCoder.defaultAbiCoder().encode(
-      ["bytes32", "uint64", "uint64", "uint64", "bytes32", "string"],
-      [domain, localChainId, remoteChainId, message.sourceChainId, message.sourceBlockHash, "checkpoint"],
-    ),
-  );
-  const anchorSignatures = [];
-  for (const validator of validators.slice(0, threshold)) {
-    anchorSignatures.push(await signDigest(validator, anchorDigest));
+  // 1. Anchor the block of the deposit on the settlement chain. A checkpoint
+  // that is already final does not need a second anchor.
+  let anchorBlock = 0;
+  if (await bridge.isCheckpointFinal(message.sourceChainId, message.sourceBlockHash)) {
+    console.log("The block of the deposit is already anchored and final.");
+  } else {
+    const domain = await bridge.MESSAGE_DOMAIN();
+    const localChainId = await bridge.localChainId();
+    const remoteChainId = await bridge.remoteChainId();
+    const anchorDigest = ethers.keccak256(
+      ethers.AbiCoder.defaultAbiCoder().encode(
+        ["bytes32", "uint64", "uint64", "uint64", "bytes32", "string"],
+        [domain, localChainId, remoteChainId, message.sourceChainId, message.sourceBlockHash, "checkpoint"],
+      ),
+    );
+    const anchorSignatures = [];
+    for (const validator of validators.slice(0, threshold)) {
+      anchorSignatures.push(await signDigest(validator, anchorDigest));
+    }
+    const anchorReceipt = await (await bridge.anchorCheckpoint(
+      message.sourceChainId,
+      message.sourceBlockHash,
+      anchorSignatures,
+    )).wait();
+    anchorBlock = Number(anchorReceipt.blockNumber);
+    console.log(`Anchored at block ${anchorBlock}: ${anchorReceipt.hash}`);
   }
-  const anchorReceipt = await (await bridge.anchorCheckpoint(
-    message.sourceChainId,
-    message.sourceBlockHash,
-    anchorSignatures,
-  )).wait();
-  const anchorBlock = Number(anchorReceipt.blockNumber);
-  console.log(`Anchored at block ${anchorBlock}: ${anchorReceipt.hash}`);
 
   // 2. Wait until the anchor is buried under the required depth.
   const finality = Number(await bridge.finalityConfirmations());
-  let current = anchorBlock;
+  let current = await destination.getBlockNumber();
   while (current < anchorBlock + finality) {
     const missing = anchorBlock + finality - current;
     try {
@@ -166,6 +172,19 @@ async function main() {
   console.log(`The anchor is ${finality} blocks deep.`);
 
   // 3. Release the value to the recipient.
+  // The destination side has to hold the value before the release, otherwise
+  // the transfer of the native asset has nothing to send.
+  const liquidity = await destination.getBalance(values.BRIDGE_DESTINATION_ADDRESS);
+  if (liquidity < message.amount) {
+    const missing = message.amount - liquidity;
+    const funding = await relayer.sendTransaction({
+      to: values.BRIDGE_DESTINATION_ADDRESS,
+      value: missing,
+    });
+    await funding.wait();
+    console.log(`Funded the destination side with ${missing.toString()}`);
+  }
+
   const digest = await bridge.digest(message);
   const releaseSignatures = [];
   for (const validator of validators.slice(0, threshold)) {
