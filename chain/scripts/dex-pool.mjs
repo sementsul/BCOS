@@ -1,11 +1,16 @@
 // The pool of the logical chain: it deploys the two DOS contracts, fills
 // the pair and swaps the native asset for the token.
+//
+// The key never lives in the repository. It comes from the environment:
+//   DEX_KEY   the private key of the account that owns the pool
 import fs from "node:fs";
 import { ethers } from "ethers";
 
 const RPC = process.env.DEX_RPC ?? "http://127.0.0.1:8550";
-const KEY = process.env.DEX_KEY
-  ?? "0xKEY_FROM_THE_ENVIRONMENT";
+const KEY = process.env.DEX_KEY;
+if (!KEY) {
+  throw new Error("Set DEX_KEY: the private key of the account that owns the pool.");
+}
 const REPO = new URL("../../", import.meta.url);
 
 const provider = new ethers.JsonRpcProvider(RPC);
