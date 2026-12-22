@@ -48,6 +48,18 @@ the new deployer, and that needs two signatures: the browser account and one
 committee key. Until that happens the multisig has one owner that an
 attacker controls, which is not enough to act on its own.
 
+### The multisig of 2026-12-22
+
+The burned key was removed from the multisig in the block `140831327` ✓. The
+transaction was `swapOwner` with the browser account as the previous owner,
+the burned key as the old owner and the new deployer as the new one; the
+multisig is a Safe of the version `1.5.0+L2` ✓. The multisig holds
+`0,0002 BNB` ✓, because a Safe without a balance cannot pay for the call it
+makes and the application refuses to build a transaction for it ✓.
+
+The owners are now the browser account, the new deployer and one committee
+key ✓, and the threshold is still two of three ✓.
+
 The manifest that was published on the mainnet is the older contract with a
 single step publisher handover, so the role moved to the multisig at once. A
 manifest published later keeps the two step handover, where the new publisher
