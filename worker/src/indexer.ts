@@ -42,6 +42,16 @@ export interface Env {
   BSC_START_BLOCK?: string;
   BSC_CONFIRMATIONS?: string;
   BSC_MAX_BLOCKS_PER_SYNC?: string;
+  /**
+   * How many ranges of blocks a single run may read. The limit of the
+   * requests of one invocation of the worker decides how far the catch-up
+   * gets in one run.
+   */
+  BSC_MAX_BATCHES_PER_SYNC?: string;
+  /**
+   * The addresses of the contracts of the exchange: the token and the pool.
+   */
+  BCOS_DEX_ADDRESSES?: string;
 }
 
 interface RpcResponse {
@@ -145,7 +155,12 @@ export async function syncInboxEvents(
   let indexedFromBlock: number | null = null;
   let indexedToBlock: number | null = null;
   let logsIndexed = 0;
-  while (cursor < finalBlock) {
+  // A single invocation of the worker may only make a limited number of
+  // requests, so the catch-up is spread over the runs that follow. The
+  // checkpoint keeps the place, and the next run continues from there.
+  let batches = 0;
+  while (cursor < finalBlock && batches < config.maxBatchesPerSync) {
+    batches += 1;
     const fromBlock = cursor + 1;
     const toBlock = Math.min(finalBlock, cursor + config.maxBlocksPerSync);
     const [rawLogs, blockHash] = await Promise.all([
@@ -399,6 +414,7 @@ function readConfig(env: Env): {
   startBlock: number;
   confirmations: number;
   maxBlocksPerSync: number;
+  maxBatchesPerSync: number;
 } {
   if (!env.BSC_RPC_URL) throw new Error("BSC_RPC_URL is not configured.");
   let rpcUrl: URL;
@@ -446,6 +462,7 @@ function readConfig(env: Env): {
     startBlock: parseDecimalSafeInteger(env.BSC_START_BLOCK, "BSC_START_BLOCK"),
     confirmations: parseBoundedInteger(env.BSC_CONFIRMATIONS ?? "15", 1, 100_000, "BSC_CONFIRMATIONS"),
     maxBlocksPerSync: parseBoundedInteger(env.BSC_MAX_BLOCKS_PER_SYNC ?? "100", 1, 2000, "BSC_MAX_BLOCKS_PER_SYNC"),
+    maxBatchesPerSync: parseBoundedInteger(env.BSC_MAX_BATCHES_PER_SYNC ?? "10", 1, 500, "BSC_MAX_BATCHES_PER_SYNC"),
   };
 }
 
@@ -453,7 +470,7 @@ function createRpcClient(rpcUrls: string[], fetcher: typeof fetch) {
   let id = 0;
   return async (method: string, params: unknown[]): Promise<unknown> => {
     const requestId = ++id;
-    let lastError: unknown;
+    const failures: string[] = [];
     for (const rpcUrl of rpcUrls) {
       try {
         const response = await fetcher(rpcUrl, {
@@ -472,18 +489,35 @@ function createRpcClient(rpcUrls: string[], fetcher: typeof fetch) {
           const code = typeof rpcResponse.error.code === "number" ? rpcResponse.error.code : "unknown";
           const message =
             typeof rpcResponse.error.message === "string" ? rpcResponse.error.message : "no message";
-          throw new Error(`BSC RPC ${rpcUrl} returned error ${code}: ${message}`);
+          throw new Error(`BSC RPC ${hostOf(rpcUrl)} returned error ${code}: ${message}`);
         }
         if (!Object.prototype.hasOwnProperty.call(rpcResponse, "result")) {
           throw new Error("BSC RPC response omitted its result.");
         }
         return rpcResponse.result;
       } catch (error) {
-        lastError = error;
+        // Every endpoint is tried, and the reasons are kept, so that an
+        // operator sees which of them refused and why. The endpoint is named
+        // by its host alone: a keyed endpoint carries a secret in its path.
+        failures.push(
+          `${hostOf(rpcUrl)}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
-    throw lastError instanceof Error ? lastError : new Error("BSC RPC request failed.");
+    throw new Error(`BSC RPC request failed on every endpoint. ${failures.join(" | ")}`);
   };
+}
+
+/**
+ * The host of an endpoint, without the path. A keyed endpoint carries its
+ * secret in the path, and the secret never reaches a log.
+ */
+function hostOf(rpcUrl: string): string {
+  try {
+    return new URL(rpcUrl).host;
+  } catch {
+    return "unknown endpoint";
+  }
 }
 
 function parseRpcQuantity(value: unknown, name: string): number {

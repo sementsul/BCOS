@@ -10,12 +10,23 @@ BCOS_LOGICAL_CHAIN_ID = "8086"
 # below replaced it.
 BCOS_LOGICAL_SIGNERS = "0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd"
 DOS_INBOX_ADDRESS = "0x7678891dabd35E3ce41814702DA2AcFF49accF8C"
+# The contracts of the exchange of the chain: the token and the pool. A
+# contract of the pool reaches the accounting of the exchange through them.
+BCOS_DEX_ADDRESSES = "0x2d18185df25D7C429127e8Fa45169298aAD09DD2,0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295"
 BSC_START_BLOCK = "140722000"
 BSC_CONFIRMATIONS = "15"
 BSC_MAX_BLOCKS_PER_SYNC = "25"
+BSC_MAX_BATCHES_PER_SYNC = "12"
+# The edge of the network is refused by the public endpoints when it asks for
+# logs, so the endpoint that answers logs goes first and the others follow.
+# A keyed endpoint belongs here: the public ones rate limit the shared
+# address of the edge.
+# The endpoint of BSC is a secret of the worker, because a keyed endpoint
+# carries its key in the path. Set it with: wrangler secret put BSC_RPC_URL
+# BSC_RPC_URL = "https://bsc-mainnet.nodereal.io/v1/<key>"
 # Comma-separated fallback BSC RPC endpoints; the indexer rotates to the next
 # endpoint when the previous one fails.
-BSC_RPC_FALLBACK_URLS = "https://bsc.blockrazor.xyz,https://bsc.publicnode.com,https://bsc-dataseed1.defibit.io"
+BSC_RPC_FALLBACK_URLS = "https://bsc.blockrazor.xyz,https://bsc-dataseed.binance.org,https://bsc.publicnode.com"
 
 [[d1_databases]]
 binding = "DB"
@@ -24,4 +35,4 @@ database_id = "ed22dd61-57c4-4458-9c8b-c1378584d942"
 migrations_dir = "migrations"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/15 * * * *"]

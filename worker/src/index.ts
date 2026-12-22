@@ -99,6 +99,7 @@ export default {
             env.DB,
             env.BCOS_LOGICAL_CHAIN_ID,
             env.BCOS_LOGICAL_SIGNERS,
+        env.BCOS_DEX_ADDRESSES,
           );
           console.log("BSC inbox index and derived state completed.", { ...result, stateResult });
         })
@@ -176,6 +177,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         env.DB,
         env.BCOS_LOGICAL_CHAIN_ID,
         env.BCOS_LOGICAL_SIGNERS,
+        env.BCOS_DEX_ADDRESSES,
       );
       return jsonResponse(200, { sync: result, state: stateResult });
     } catch (error) {

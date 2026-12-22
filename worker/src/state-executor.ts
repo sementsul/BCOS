@@ -1,4 +1,6 @@
 import {
+  BcosDex,
+  createDexRuntime,
   decodeSignedTransaction,
   encodeRlp,
   executeComInTransaction,
@@ -51,6 +53,20 @@ export interface DerivedStateResult {
 }
 
 /**
+ * The accounting of the exchange, bound to the addresses of the contracts of
+ * the chain. Without the addresses the worker has no exchange, and a
+ * contract of the pool cannot reach it.
+ */
+function createDexRuntimeForState(state: StateManager, value: string | undefined) {
+  if (value === undefined) return undefined;
+  const parts = value.split(",").map((part) => part.trim()).filter((part) => part.length > 0);
+  if (parts.length !== 2) {
+    throw new Error("BCOS_DEX_ADDRESSES must hold the address of the token and the address of the pool.");
+  }
+  return createDexRuntime(new BcosDex(state, normalizeAddress(parts[0]!), normalizeAddress(parts[1]!)));
+}
+
+/**
  * The accounts that may sign the logical transactions of the chain. A signed
  * envelope proves who signed it, but not that the signer belongs to the
  * chain, so the worker only follows the accounts of the chain.
@@ -76,6 +92,7 @@ export async function deriveInboxState(
   db: D1Database,
   logicalChainIdValue: string | undefined,
   logicalSignersValue?: string,
+  dexAddressesValue?: string,
 ): Promise<DerivedStateResult> {
   if (!logicalChainIdValue || !/^[1-9][0-9]*$/.test(logicalChainIdValue)) {
     throw new Error("BCOS_LOGICAL_CHAIN_ID is not configured.");
@@ -107,8 +124,11 @@ export async function deriveInboxState(
   const checkpointBlock = checkpoint?.block_number ?? 0;
   const checkpointHash = checkpoint?.block_hash ?? `0x${"0".repeat(64)}`;
   const state = new StateManager();
+  // The accounting of the exchange belongs to the state of the chain, so the
+  // replay of a contract of the pool sees the same balances and the same
+  // reserves as the chain does.
+  const dex = createDexRuntimeForState(state, dexAddressesValue);
   const setup = state.beginTransaction();
-
   for (const account of genesisAccountRows) {
     const address = normalizeAddress(account.address);
     setup.setBalance(address, parseDatabaseUint(account.balance, "balance"));
@@ -215,6 +235,7 @@ export async function deriveInboxState(
           if (code.length > 0) {
             const executionGas = new GasMeter(decoded.gasLimit - intrinsicGas(decoded.data, false));
             const result = executeComInTransaction(nested, code, executionGas, {
+              dex,
               call: {
                 calldata: decoded.data,
                 contractAddress: decoded.to,
