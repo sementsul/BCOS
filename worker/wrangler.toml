@@ -5,6 +5,10 @@ compatibility_date = "2026-12-01"
 [vars]
 BSC_CHAIN_ID = "56"
 BCOS_LOGICAL_CHAIN_ID = "8086"
+# The accounts that may sign the logical transactions of the chain. The signer
+# of 2026-12-21 was published in the repository and is burned; the account
+# below replaced it.
+BCOS_LOGICAL_SIGNERS = "0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd"
 DOS_INBOX_ADDRESS = "0x7678891dabd35E3ce41814702DA2AcFF49accF8C"
 BSC_START_BLOCK = "140722000"
 BSC_CONFIRMATIONS = "15"

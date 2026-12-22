@@ -26,8 +26,8 @@ function encode(signature, args = []) {
   return selector(signature) + coder.encode(types, args).slice(2);
 }
 
-const usdt = process.env.DEX_USDT ?? "0x812e42d9CeBA0167F8a22Dacec54C325Eb51f047";
-const pool = process.env.DEX_POOL ?? "0x9e0945719524D23394D93E8b1f3C356896b2E47A";
+const usdt = process.env.DEX_USDT_ADDRESS ?? "0x2d18185df25D7C429127e8Fa45169298aAD09DD2";
+const pool = process.env.DEX_POOL_ADDRESS ?? "0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295";
 const ZERO = "0x0000000000000000000000000000000000000000";
 
 async function deploy(file, nonce) {

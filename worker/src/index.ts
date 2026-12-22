@@ -10,7 +10,7 @@ import {
   ZERO_STORAGE_WORD,
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
-import { deriveInboxState } from "./state-executor.js";
+import { deriveInboxState, parseLogicalSigners } from "./state-executor.js";
 
 const JSON_RPC_VERSION = "2.0";
 const DEFAULT_GAS_LIMIT = 100_000n;
@@ -95,7 +95,11 @@ export default {
     context.waitUntil(
       syncInboxEvents(env)
         .then(async (result) => {
-          const stateResult = await deriveInboxState(env.DB, env.BCOS_LOGICAL_CHAIN_ID);
+          const stateResult = await deriveInboxState(
+            env.DB,
+            env.BCOS_LOGICAL_CHAIN_ID,
+            env.BCOS_LOGICAL_SIGNERS,
+          );
           console.log("BSC inbox index and derived state completed.", { ...result, stateResult });
         })
         .catch((error: unknown) => {
@@ -168,7 +172,11 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     // that an operator does not have to wait for the next tick.
     try {
       const result = await syncInboxEvents(env);
-      const stateResult = await deriveInboxState(env.DB, env.BCOS_LOGICAL_CHAIN_ID);
+      const stateResult = await deriveInboxState(
+        env.DB,
+        env.BCOS_LOGICAL_CHAIN_ID,
+        env.BCOS_LOGICAL_SIGNERS,
+      );
       return jsonResponse(200, { sync: result, state: stateResult });
     } catch (error) {
       console.error("BSC inbox index failed.", error);
@@ -784,6 +792,10 @@ async function getDecodedTransaction(
   }
   if (decoded.hash !== transactionHash) {
     throw new Error("Stored transaction envelope does not match its indexed logical hash.");
+  }
+  const logicalSigners = parseLogicalSigners(env.BCOS_LOGICAL_SIGNERS);
+  if (logicalSigners.size > 0 && !logicalSigners.has(decoded.sender.toLowerCase())) {
+    throw new RpcFailure(-32000, "The envelope was signed by an account outside the logical chain.");
   }
 
   return {

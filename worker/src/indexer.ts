@@ -32,6 +32,12 @@ export interface Env {
   BSC_RPC_FALLBACK_URLS?: string;
   BSC_CHAIN_ID?: string;
   BCOS_LOGICAL_CHAIN_ID?: string;
+  /**
+   * The accounts that may sign the logical transactions of the chain. A
+   * signed envelope of any other account is not part of the chain, so the
+   * worker leaves it out of the derived state.
+   */
+  BCOS_LOGICAL_SIGNERS?: string;
   DOS_INBOX_ADDRESS?: string;
   BSC_START_BLOCK?: string;
   BSC_CONFIRMATIONS?: string;

@@ -50,9 +50,32 @@ export interface DerivedStateResult {
   checkpointHash: string;
 }
 
+/**
+ * The accounts that may sign the logical transactions of the chain. A signed
+ * envelope proves who signed it, but not that the signer belongs to the
+ * chain, so the worker only follows the accounts of the chain.
+ *
+ * An empty list means that every signer is followed, which is only safe
+ * while the chain has no known signers.
+ */
+export function parseLogicalSigners(value: string | undefined): Set<string> {
+  const signers = new Set<string>();
+  if (value === undefined) return signers;
+  for (const entry of value.split(",")) {
+    const address = entry.trim();
+    if (address.length === 0) continue;
+    if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+      throw new Error("BCOS_LOGICAL_SIGNERS must hold 20-byte addresses.");
+    }
+    signers.add(address.toLowerCase());
+  }
+  return signers;
+}
+
 export async function deriveInboxState(
   db: D1Database,
   logicalChainIdValue: string | undefined,
+  logicalSignersValue?: string,
 ): Promise<DerivedStateResult> {
   if (!logicalChainIdValue || !/^[1-9][0-9]*$/.test(logicalChainIdValue)) {
     throw new Error("BCOS_LOGICAL_CHAIN_ID is not configured.");
@@ -61,6 +84,7 @@ export async function deriveInboxState(
   if (logicalChainId > (1n << 256n) - 1n) {
     throw new Error("BCOS_LOGICAL_CHAIN_ID exceeds 256 bits.");
   }
+  const logicalSigners = parseLogicalSigners(logicalSignersValue);
 
   const [checkpoint, transactionRows, genesisAccountRows, genesisStorageRows] = await Promise.all([
     db.prepare(
@@ -145,6 +169,11 @@ export async function deriveInboxState(
       throw error;
     }
     if (decoded.hash !== row.event_key.toLowerCase()) continue;
+    // A signed envelope proves who signed it, not that the signer belongs
+    // to the chain. Only the accounts of the chain may write the history.
+    if (logicalSigners.size > 0 && !logicalSigners.has(decoded.sender.toLowerCase())) {
+      continue;
+    }
     // The same signed envelope can be submitted in multiple BSC carrier
     // transactions. Canonicalize it to its first finalized occurrence so a
     // replay cannot create duplicate logical blocks/receipts or poison the

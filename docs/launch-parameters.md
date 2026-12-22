@@ -8,7 +8,7 @@ testnet deployment is a rehearsal, not a production deployment.
 | Item | Value |
 |---|---|
 | RPC | `https://bsc-dataseed.binance.org` with the other Binance seeds as fallbacks |
-| Deployer | `0x679cbB58c3F041CA323162e843aaB56077446F67` |
+| Deployer | `0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd` |
 | `DosInbox` | `0x7678891dabd35E3ce41814702DA2AcFF49accF8C` |
 | `NetworkManifest` | `0xaFF68c3D55d0e1E3306107EFa291753Ba00841B5` |
 | Multisig (Safe) | `0x5A44f92e65f7a3bC9F14261d755249D29E9A544D`, "BCOS Governor", 2 of 3 |
@@ -30,9 +30,23 @@ finality:
 
 The multisig signers are the owner account in the browser
 (`0xab3F991ee690ea79A3CD6C9b8bF19e51C494c559`), the deployer key
-(`0x679cbB58c3F041CA323162e843aaB56077446F67`) and one committee key
+(`0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd`) and one committee key
 (`0x30CAbD6566e12c1a4d00b65661aEd3a570302A65`). Any two of them can act, and
 no single key can.
+
+### The deployer key of 2026-12-22 is burned
+
+The earlier deployer key `0x679cbB58c3F041CA323162e843aaB56077446F67` was
+written into a script in the repository and pushed to the public branch, so
+it was public from 12:11 and its balance was swept six minutes later. The key
+is burned: it is replaced by the one above, and it must never sign anything
+again. The three committee keys were not in the repository and were not
+exposed, so the committee of the bridge is unchanged and still two of three.
+
+The multisig still lists the burned key as an owner. It has to be replaced by
+the new deployer, and that needs two signatures: the browser account and one
+committee key. Until that happens the multisig has one owner that an
+attacker controls, which is not enough to act on its own.
 
 The manifest that was published on the mainnet is the older contract with a
 single step publisher handover, so the role moved to the multisig at once. A
