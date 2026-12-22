@@ -516,6 +516,15 @@ test("stops at the last block that was read when the endpoint refuses the reques
   assert.equal(db.checkpoints.get(29)?.block_number, 29);
 });
 
+test("ends the run with a limit instead of an error when the endpoint refuses at once", async () => {
+  const db = new FakeD1();
+  const limited = async () => new Response("Too many requests", { status: 429 });
+  const result = await syncInboxEvents(createEnv(db), limited);
+  assert.equal(result.limitReached, true);
+  assert.equal(result.indexedToBlock, null);
+  assert.equal(db.checkpoints.size, 0);
+});
+
 test("rotates to a fallback BSC RPC when the primary endpoint fails", async () => {
   const db = new FakeD1();
   const hashes = new Map(Array.from({ length: 60 }, (_, block) => [block, blockHash(block)]));

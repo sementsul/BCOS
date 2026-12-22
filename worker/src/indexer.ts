@@ -113,6 +113,24 @@ export async function syncInboxEvents(
   env: Env,
   fetcher: typeof fetch = fetch,
 ): Promise<SyncResult> {
+  try {
+    return await scanInboxEvents(env, fetcher);
+  } catch (error) {
+    if (!(error instanceof RpcLimitError)) throw error;
+    // The limit was reached before or after the scan. The checkpoint keeps
+    // the place, and the next run continues from there.
+    console.log("BSC RPC limit reached; the run ends at the last block that was read.");
+    return {
+      indexedFromBlock: null,
+      indexedToBlock: null,
+      logsIndexed: 0,
+      rewoundToBlock: null,
+      limitReached: true,
+    };
+  }
+}
+
+async function scanInboxEvents(env: Env, fetcher: typeof fetch): Promise<SyncResult> {
   const config = readConfig(env);
   const rpc = createRpcClient(config.rpcUrls, fetcher);
   const actualChainId = parseRpcQuantity(await rpc("eth_chainId", []), "chain ID");

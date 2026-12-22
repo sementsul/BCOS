@@ -376,8 +376,9 @@ function createPersistAccountStatements(
   state: StateManager,
 ): D1PreparedStatement[] {
   const statements: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM accounts"),
+    // The storage of a contract points at its account, so it goes first.
     db.prepare("DELETE FROM contract_storage"),
+    db.prepare("DELETE FROM accounts"),
   ];
 
   for (const account of state.getAllAccounts()) {
