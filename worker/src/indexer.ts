@@ -29,6 +29,11 @@ export interface D1Database {
 export interface Env {
   DB: D1Database;
   BSC_RPC_URL?: string;
+  /**
+   * A second endpoint that carries its key in the path. It is a secret of
+   * the worker, so the key never reaches the repository.
+   */
+  BCOS_RPC_URL_FALLBACK?: string;
   BSC_RPC_FALLBACK_URLS?: string;
   BSC_CHAIN_ID?: string;
   BCOS_LOGICAL_CHAIN_ID?: string;
@@ -97,6 +102,11 @@ export interface SyncResult {
   indexedToBlock: number | null;
   logsIndexed: number;
   rewoundToBlock: number | null;
+  /**
+   * The run stopped because a limit was reached, not because the chain was
+   * read to its head. The next run continues from the checkpoint.
+   */
+  limitReached: boolean;
 }
 
 export async function syncInboxEvents(
@@ -149,6 +159,7 @@ export async function syncInboxEvents(
       indexedToBlock: null,
       logsIndexed: 0,
       rewoundToBlock,
+      limitReached: false,
     };
   }
 
@@ -159,19 +170,43 @@ export async function syncInboxEvents(
   // requests, so the catch-up is spread over the runs that follow. The
   // checkpoint keeps the place, and the next run continues from there.
   let batches = 0;
+  let limitReached = false;
   while (cursor < finalBlock && batches < config.maxBatchesPerSync) {
     batches += 1;
     const fromBlock = cursor + 1;
     const toBlock = Math.min(finalBlock, cursor + config.maxBlocksPerSync);
-    const [rawLogs, blockHash] = await Promise.all([
-      rpc("eth_getLogs", [{
-        address: config.contractAddress,
-        fromBlock: toRpcQuantity(fromBlock),
-        toBlock: toRpcQuantity(toBlock),
-        topics: [[...Object.values(EVENT_TOPICS)]],
-      }]),
-      getBlockHash(rpc, toBlock),
-    ]);
+    let rawLogs: unknown;
+    let blockHash: string;
+    try {
+      // The logs and the hash of the block that ends the range travel in one
+      // request, so a step of the scan costs one subrequest of the edge.
+      const [logs, block] = await rpc.batch([
+        {
+          method: "eth_getLogs",
+          params: [{
+            address: config.contractAddress,
+            fromBlock: toRpcQuantity(fromBlock),
+            toBlock: toRpcQuantity(toBlock),
+            topics: [[...Object.values(EVENT_TOPICS)]],
+          }],
+        },
+        { method: "eth_getBlockByNumber", params: [toRpcQuantity(toBlock), false] },
+      ]);
+      rawLogs = logs;
+      if (!isRecord(block)) throw new Error(`BSC RPC did not return block ${toBlock}.`);
+      blockHash = requireBytes32(block.hash, "block hash");
+    } catch (error) {
+      if (!(error instanceof RpcLimitError)) throw error;
+      // The limit of the endpoint or of the edge is reached. The run stops
+      // at the block that was read last, the checkpoint keeps the place, and
+      // the next run continues from there.
+      limitReached = true;
+      console.log("BSC RPC limit reached; the run stops at the last block that was read.", {
+        fromBlock,
+        toBlock,
+      });
+      break;
+    }
 
     if (!Array.isArray(rawLogs)) throw new Error("BSC RPC returned malformed logs.");
     if (rawLogs.length > MAX_LOGS_PER_BATCH) {
@@ -230,7 +265,7 @@ export async function syncInboxEvents(
     cursor = toBlock;
   }
 
-  return { indexedFromBlock, indexedToBlock, logsIndexed, rewoundToBlock };
+  return { indexedFromBlock, indexedToBlock, logsIndexed, rewoundToBlock, limitReached };
 }
 
 export function decodeInboxEvent(topicsValue: unknown, dataValue: unknown): IndexedEvent {
@@ -357,7 +392,7 @@ function parseLog(
 
 async function findCommonCheckpoint(
   db: D1Database,
-  rpc: (method: string, params: unknown[]) => Promise<unknown>,
+  rpc: RpcClient,
   latest: Checkpoint,
   startBlock: number,
 ): Promise<number> {
@@ -376,7 +411,7 @@ async function findCommonCheckpoint(
 }
 
 async function verifyCanonicalLogBlocks(
-  rpc: (method: string, params: unknown[]) => Promise<unknown>,
+  rpc: RpcClient,
   events: ParsedLog[],
 ): Promise<void> {
   const hashesByBlock = new Map<number, string>();
@@ -398,10 +433,129 @@ async function verifyCanonicalLogBlocks(
   }
 }
 
-async function getBlockHash(
-  rpc: (method: string, params: unknown[]) => Promise<unknown>,
-  blockNumber: number,
-): Promise<string> {
+/**
+ * The limit of an endpoint or of the edge is reached. The run stops at the
+ * last block that was read, and the next run continues from there.
+ */
+export class RpcLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RpcLimitError";
+  }
+}
+
+export interface RpcCall {
+  method: string;
+  params: unknown[];
+}
+
+export interface RpcClient {
+  (method: string, params: unknown[]): Promise<unknown>;
+  /**
+   * A whole batch of calls in one request. For the edge of the network that
+   * is one subrequest, and the gateway of the chain takes the array.
+   */
+  batch(calls: RpcCall[]): Promise<unknown[]>;
+}
+
+function createRpcClient(rpcUrls: string[], fetcher: typeof fetch): RpcClient {
+  let id = 0;
+  const call = async (method: string, params: unknown[]): Promise<unknown> => {
+    const requestId = ++id;
+    const results = await sendRpc(rpcUrls, fetcher, [
+      { jsonrpc: "2.0", id: requestId, method, params },
+    ]);
+    return results[0];
+  };
+  const batch = async (calls: RpcCall[]): Promise<unknown[]> => {
+    const startId = id + 1;
+    id += calls.length;
+    const payload = calls.map((item, index) => ({
+      jsonrpc: "2.0",
+      id: startId + index,
+      method: item.method,
+      params: item.params,
+    }));
+    return sendRpc(rpcUrls, fetcher, payload);
+  };
+  return Object.assign(call, { batch });
+}
+
+interface RpcRequestPayload {
+  jsonrpc: string;
+  id: number;
+  method: string;
+  params: unknown[];
+}
+
+async function sendRpc(
+  rpcUrls: string[],
+  fetcher: typeof fetch,
+  payload: RpcRequestPayload[],
+): Promise<unknown[]> {
+  const failures: string[] = [];
+  let limited = false;
+  for (const rpcUrl of rpcUrls) {
+    try {
+      const response = await fetcher(rpcUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // One call travels as one object, and a batch travels as the array
+        // of the calls. The gateway of the chain takes both.
+        body: JSON.stringify(payload.length === 1 ? payload[0] : payload),
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        if (response.status === 429 || /too many subrequests/i.test(text)) {
+          throw new RpcLimitError(
+            `BSC RPC ${hostOf(rpcUrl)} refused the request with HTTP ${response.status}.`,
+          );
+        }
+        throw new Error(`BSC RPC request failed with HTTP ${response.status}.`);
+      }
+      const body: unknown = await response.json();
+      const entries = Array.isArray(body) ? body : [body];
+      const results: unknown[] = new Array(payload.length).fill(undefined);
+      for (const entry of entries) {
+        if (!isRecord(entry)) throw new Error("BSC RPC returned a malformed JSON-RPC response.");
+        const rpcResponse = entry as RpcResponse;
+        if (rpcResponse.jsonrpc !== "2.0") {
+          throw new Error("BSC RPC returned a malformed JSON-RPC response.");
+        }
+        const index = payload.findIndex((item) => item.id === rpcResponse.id);
+        if (index < 0) throw new Error("BSC RPC returned a response for an unknown request.");
+        if (rpcResponse.error !== undefined) {
+          const code = typeof rpcResponse.error.code === "number" ? rpcResponse.error.code : "unknown";
+          const message =
+            typeof rpcResponse.error.message === "string" ? rpcResponse.error.message : "no message";
+          if (
+            code === 429 ||
+            /too many requests|rate limit|limit exceeded|too many subrequests/i.test(message)
+          ) {
+            throw new RpcLimitError(`BSC RPC ${hostOf(rpcUrl)} refused the request: ${message}`);
+          }
+          throw new Error(`BSC RPC ${hostOf(rpcUrl)} returned error ${code}: ${message}`);
+        }
+        if (!Object.prototype.hasOwnProperty.call(rpcResponse, "result")) {
+          throw new Error("BSC RPC response omitted its result.");
+        }
+        results[index] = rpcResponse.result;
+      }
+      return results;
+    } catch (error) {
+      // Another endpoint may still answer, so the limit of this one is
+      // remembered and the next one is tried.
+      if (error instanceof RpcLimitError) limited = true;
+      failures.push(`${hostOf(rpcUrl)}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (limited) {
+    throw new RpcLimitError(`BSC RPC refused the request on every endpoint. ${failures.join(" | ")}`);
+  }
+  throw new Error(`BSC RPC request failed on every endpoint. ${failures.join(" | ")}`);
+}
+
+async function getBlockHash(rpc: RpcClient, blockNumber: number): Promise<string> {
   const block = await rpc("eth_getBlockByNumber", [toRpcQuantity(blockNumber), false]);
   if (!isRecord(block)) throw new Error(`BSC RPC did not return block ${blockNumber}.`);
   return requireBytes32(block.hash, "block hash");
@@ -440,6 +594,23 @@ function readConfig(env: Env): {
   }
 
   const rpcUrls = [rpcUrl.href];
+  // A keyed endpoint is a secret of the worker, so it never reaches the
+  // repository. It stands right after the first one.
+  if (env.BCOS_RPC_URL_FALLBACK !== undefined) {
+    const trimmed = env.BCOS_RPC_URL_FALLBACK.trim();
+    if (trimmed !== "") {
+      let fallbackUrl: URL;
+      try {
+        fallbackUrl = new URL(trimmed);
+      } catch {
+        throw new Error("BCOS_RPC_URL_FALLBACK must be a valid HTTPS URL.");
+      }
+      if (fallbackUrl.protocol !== "https:") {
+        throw new Error("BCOS_RPC_URL_FALLBACK must use HTTPS.");
+      }
+      rpcUrls.push(fallbackUrl.href);
+    }
+  }
   if (env.BSC_RPC_FALLBACK_URLS !== undefined) {
     for (const value of env.BSC_RPC_FALLBACK_URLS.split(",")) {
       const trimmed = value.trim();
@@ -463,48 +634,6 @@ function readConfig(env: Env): {
     confirmations: parseBoundedInteger(env.BSC_CONFIRMATIONS ?? "15", 1, 100_000, "BSC_CONFIRMATIONS"),
     maxBlocksPerSync: parseBoundedInteger(env.BSC_MAX_BLOCKS_PER_SYNC ?? "100", 1, 2000, "BSC_MAX_BLOCKS_PER_SYNC"),
     maxBatchesPerSync: parseBoundedInteger(env.BSC_MAX_BATCHES_PER_SYNC ?? "10", 1, 500, "BSC_MAX_BATCHES_PER_SYNC"),
-  };
-}
-
-function createRpcClient(rpcUrls: string[], fetcher: typeof fetch) {
-  let id = 0;
-  return async (method: string, params: unknown[]): Promise<unknown> => {
-    const requestId = ++id;
-    const failures: string[] = [];
-    for (const rpcUrl of rpcUrls) {
-      try {
-        const response = await fetcher(rpcUrl, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
-        });
-        if (!response.ok) throw new Error(`BSC RPC request failed with HTTP ${response.status}.`);
-        const payload: unknown = await response.json();
-        if (!isRecord(payload)) throw new Error("BSC RPC returned a malformed JSON-RPC response.");
-        const rpcResponse = payload as RpcResponse;
-        if (rpcResponse.jsonrpc !== "2.0" || rpcResponse.id !== requestId) {
-          throw new Error("BSC RPC returned a mismatched JSON-RPC response.");
-        }
-        if (rpcResponse.error !== undefined) {
-          const code = typeof rpcResponse.error.code === "number" ? rpcResponse.error.code : "unknown";
-          const message =
-            typeof rpcResponse.error.message === "string" ? rpcResponse.error.message : "no message";
-          throw new Error(`BSC RPC ${hostOf(rpcUrl)} returned error ${code}: ${message}`);
-        }
-        if (!Object.prototype.hasOwnProperty.call(rpcResponse, "result")) {
-          throw new Error("BSC RPC response omitted its result.");
-        }
-        return rpcResponse.result;
-      } catch (error) {
-        // Every endpoint is tried, and the reasons are kept, so that an
-        // operator sees which of them refused and why. The endpoint is named
-        // by its host alone: a keyed endpoint carries a secret in its path.
-        failures.push(
-          `${hostOf(rpcUrl)}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-    throw new Error(`BSC RPC request failed on every endpoint. ${failures.join(" | ")}`);
   };
 }
 

@@ -80,6 +80,56 @@ logical chain mirrors the native asset of the settlement chain. The first
 deployment of the bridge is the one that still holds a mock token; the second
 one is the one that carries value.
 
+## The pool of the logical chain
+
+The exchange of chain 8086 lives in the node: the balances, the allowances,
+the reserves and the shares are kept in the state of the chain, and the
+contracts `contracts/dex/USDT.COM` and `contracts/dex/POOL.COM` are the
+doors to that accounting through the system call `INT 60h AH=0Dh`.
+
+| Item | Value |
+|---|---|
+| Owner of the pool | `0xa9f552C0Ba2a0E766E7A979E0039e84F7f1c85cd` |
+| `USDT.COM` | `0x2d18185df25D7C429127e8Fa45169298aAD09DD2` |
+| `POOL.COM` | `0xdE2B72a7F1E893A00a5CbeF876E0FCEB01dfd295` |
+| Reserves after the swap | 0.06 BNB and 16.675004168751042188 USDT |
+| Balance of the owner | 3.324995831248957812 USDT |
+
+The pool is published on the settlement chain: the two programs as artifacts
+of the inbox and the six signed envelopes of its history as transactions of
+the inbox. The mirror of the chain replays those envelopes, so the public
+endpoint shows the same pool as the local node.
+
+The replay needs the genesis of the logical chain, because the owner of the
+pool holds the native asset there. The genesis lives in the table
+`replay_genesis_accounts` of the database of the worker:
+
+```sql
+INSERT OR REPLACE INTO replay_genesis_accounts (address, balance, nonce, code)
+VALUES ('0xa9f552c0ba2a0e766e7a979e0039e84f7f1c85cd', '100000000000000000000000', '0', '0x')
+```
+
+The nonce of the genesis is zero: the replay counts the transactions itself.
+A genesis that starts at the nonce of the last published envelope makes
+every transaction of the history fail with a nonce mismatch.
+
+## The endpoint of BSC
+
+The endpoint of the settlement chain is a secret of the worker, because a
+keyed endpoint carries its key in the path and no key belongs in a
+repository. The first endpoint is the gateway of PublicNode, the second one
+is a keyed endpoint as well, and the public ones follow:
+
+```powershell
+"https://bsc-rpc.publicnode.com" | npx wrangler secret put BSC_RPC_URL
+"https://<host>/v1/<key>" | npx wrangler secret put BCOS_RPC_URL_FALLBACK
+```
+
+The indexer reads the logs and the hash of a range in one JSON-RPC batch, so
+a step of the scan costs one request of the edge. When an endpoint refuses
+the request, the run stops at the block that was read last, keeps the place
+in the checkpoint and answers with `200`; the next run continues from there.
+
 ## BSC testnet (chain ID 97)
 
 | Item | Value |

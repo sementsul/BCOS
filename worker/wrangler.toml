@@ -26,7 +26,7 @@ BSC_MAX_BATCHES_PER_SYNC = "12"
 # BSC_RPC_URL = "https://bsc-mainnet.nodereal.io/v1/<key>"
 # Comma-separated fallback BSC RPC endpoints; the indexer rotates to the next
 # endpoint when the previous one fails.
-BSC_RPC_FALLBACK_URLS = "https://bsc.blockrazor.xyz,https://bsc-dataseed.binance.org,https://bsc.publicnode.com"
+BSC_RPC_FALLBACK_URLS = "https://bsc-dataseed.binance.org,https://bsc.publicnode.com,https://bsc.blockrazor.xyz"
 
 [[d1_databases]]
 binding = "DB"

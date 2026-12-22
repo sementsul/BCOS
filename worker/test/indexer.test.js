@@ -304,24 +304,28 @@ class FakeD1 {
 
 function createRpc(blockHashes, logsByRange = () => []) {
   return async (_url, init) => {
-    const request = JSON.parse(init.body);
-    const [params] = request.params;
-    let result;
-    if (request.method === "eth_chainId") {
-      result = "0x61";
-    } else if (request.method === "eth_blockNumber") {
-      result = "0x32";
-    } else if (request.method === "eth_getBlockByNumber") {
-      const block = Number.parseInt(params.slice(2), 16);
-      result = { number: params, hash: blockHashes.get(block) ?? blockHash(block) };
-    } else if (request.method === "eth_getLogs") {
-      const from = Number.parseInt(params.fromBlock.slice(2), 16);
-      const to = Number.parseInt(params.toBlock.slice(2), 16);
-      result = logsByRange(from, to);
-    } else {
-      throw new Error(`Unexpected RPC method: ${request.method}`);
-    }
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+    const body = JSON.parse(init.body);
+    const requests = Array.isArray(body) ? body : [body];
+    const responses = requests.map((request) => {
+      const [params] = request.params;
+      let result;
+      if (request.method === "eth_chainId") {
+        result = "0x61";
+      } else if (request.method === "eth_blockNumber") {
+        result = "0x32";
+      } else if (request.method === "eth_getBlockByNumber") {
+        const block = Number.parseInt(params.slice(2), 16);
+        result = { number: params, hash: blockHashes.get(block) ?? blockHash(block) };
+      } else if (request.method === "eth_getLogs") {
+        const from = Number.parseInt(params.fromBlock.slice(2), 16);
+        const to = Number.parseInt(params.toBlock.slice(2), 16);
+        result = logsByRange(from, to);
+      } else {
+        throw new Error(`Unexpected RPC method: ${request.method}`);
+      }
+      return { jsonrpc: "2.0", id: request.id, result };
+    });
+    return new Response(JSON.stringify(Array.isArray(body) ? responses : responses[0]));
   };
 }
 
@@ -421,6 +425,7 @@ test("indexes confirmed logs and rewinds D1 to a canonical checkpoint after a re
     indexedToBlock: 45,
     logsIndexed: 2,
     rewoundToBlock: null,
+    limitReached: false,
   });
   assert.deepEqual(db.sortedCheckpoints().map((checkpoint) => checkpoint.block_number), [45, 29]);
   assert.equal(db.events.size, 2);
@@ -435,6 +440,7 @@ test("indexes confirmed logs and rewinds D1 to a canonical checkpoint after a re
     indexedToBlock: 45,
     logsIndexed: 1,
     rewoundToBlock: 29,
+    limitReached: false,
   });
   assert.deepEqual(db.sortedCheckpoints().map((checkpoint) => checkpoint.block_number), [45, 29]);
   assert.equal(db.events.size, 2);
@@ -476,11 +482,38 @@ test("rejects unconfigured and mismatched BSC networks instead of indexing data"
 
   const env = createEnv(db);
   const wrongChain = async (_url, init) => {
-    const request = JSON.parse(init.body);
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: "0x38" }));
+    const body = JSON.parse(init.body);
+    const requests = Array.isArray(body) ? body : [body];
+    const responses = requests.map((request) => ({
+      jsonrpc: "2.0",
+      id: request.id,
+      result: "0x38",
+    }));
+    return new Response(JSON.stringify(Array.isArray(body) ? responses : responses[0]));
   };
   await assert.rejects(() => syncInboxEvents(env, wrongChain), /chain ID mismatch/);
   assert.equal(db.checkpoints.size, 0);
+});
+
+test("stops at the last block that was read when the endpoint refuses the request", async () => {
+  const db = new FakeD1();
+  const hashes = new Map(Array.from({ length: 60 }, (_, block) => [block, blockHash(block)]));
+  const working = createRpc(hashes);
+  let batches = 0;
+  const limited = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (!Array.isArray(body)) return working(url, init);
+    batches += 1;
+    // The first range is read, the second one is refused.
+    if (batches > 1) return new Response("Too many requests", { status: 429 });
+    return working(url, init);
+  };
+
+  const result = await syncInboxEvents(createEnv(db), limited);
+  assert.equal(result.limitReached, true);
+  assert.equal(result.indexedToBlock, 29);
+  // The checkpoint keeps the place, so the next run continues from there.
+  assert.equal(db.checkpoints.get(29)?.block_number, 29);
 });
 
 test("rotates to a fallback BSC RPC when the primary endpoint fails", async () => {
