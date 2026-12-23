@@ -6,6 +6,7 @@ import {
   getAmountOut,
   getLiquidityMinted,
   getAmountsForLiquidity,
+  quote,
 } from "./dex-math.js";
 import type { DexRequest, DexResult, DexRuntime, EvmLog } from "./int60.js";
 
@@ -21,6 +22,17 @@ export interface BcosDexLog {
 export const USDT_DECIMALS = 18n;
 
 /**
+ * The deployer account of the BCOS mainnet chain (BCOS_LOGICAL_SIGNERS from
+ * worker/wrangler.toml). This address is the default authorized minter.
+ */
+export const CHAIN_OWNER: string = "0xa9f552c0ba2a0e766e7a979e0039e84f7f1c85cd";
+
+export interface CreateDexRuntimeOptions {
+  /** Addresses allowed to call op=2 (mintUsdt). Defaults to [CHAIN_OWNER]. */
+  authorizedMinters?: readonly string[];
+}
+
+/**
  * Builds the runtime that a DOS contract reaches through the system call
  * 0Dh. The arguments arrive as words of the calling convention: an address
  * is padded on the left, an amount is big endian.
@@ -29,7 +41,15 @@ export const USDT_DECIMALS = 18n;
  * accounting of the exchange is part of the same block and rolls back with
  * it when the call fails.
  */
-export function createDexRuntime(dex: BcosDex): DexRuntime {
+export function createDexRuntime(
+  dex: BcosDex,
+  options: CreateDexRuntimeOptions = {},
+): DexRuntime {
+  const authSet = new Set(
+    (options.authorizedMinters ?? [CHAIN_OWNER]).map((a) =>
+      normalizeAddress(a).toLowerCase(),
+    ),
+  );
   const addressOf = (word: string): string => `0x${word.slice(-40)}`.toLowerCase();
   const amountOf = (word: string): bigint => {
     const digits = word.startsWith("0x") ? word.slice(2) : word;
@@ -43,7 +63,13 @@ export function createDexRuntime(dex: BcosDex): DexRuntime {
           case 1:
             dex.initializePair(addressOf(argument(0)), addressOf(argument(1)), transaction);
             return { ok: true, result: 0n, second: 0n, logs: [] };
-          case 2:
+          case 2: {
+            if (
+              !request.sender ||
+              !authSet.has(normalizeAddress(request.sender).toLowerCase())
+            ) {
+              return { ok: false, result: 0n, second: 0n, logs: [] };
+            }
             return {
               ok: true,
               result: 0n,
@@ -52,6 +78,7 @@ export function createDexRuntime(dex: BcosDex): DexRuntime {
                 .mintUsdt(addressOf(argument(0)), amountOf(argument(1)), transaction)
                 .logs.map((log) => toEvmLog(log)),
             };
+          }
           case 3:
             return {
               ok: true,
@@ -258,6 +285,10 @@ export class BcosDex {
     return this.run(transaction, (tx) => this.usdtBalance(tx, normalizeAddress(address)));
   }
 
+  lpBalanceOf(owner: string, transaction?: StateTransaction): bigint {
+    return this.run(transaction, (tx) => this.lpBalance(tx, normalizeAddress(owner)));
+  }
+
   usdtTotalSupply(transaction?: StateTransaction): bigint {
     return this.run(transaction, (tx) => this.usdtTotalSupplyInTransaction(tx));
   }
@@ -300,27 +331,43 @@ export class BcosDex {
       const owner = normalizeAddress(provider);
       const reserves = this.getReservesInTransaction(tx);
       const supply = this.lpSupply(tx);
+
+      // AMM price-enforcement: when reserves are non-empty, accept only the amount
+      // pair that preserves the current reserve ratio. quote(a,rA,rB) = a*rB/rA.
+      let actual0 = amount0;
+      let actual1 = amount1;
+      if (reserves.reserve0 > 0n && reserves.reserve1 > 0n) {
+        const optimalUsdt = quote(amount0, reserves.reserve0, reserves.reserve1);
+        if (amount1 > optimalUsdt) {
+          // Caller brought excess USDT; cap it, return surplus to wallet.
+          actual1 = optimalUsdt;
+        } else {
+          // Caller brought insufficient USDT; cap BNB to match what USDT can balance.
+          actual0 = quote(amount1, reserves.reserve1, reserves.reserve0);
+        }
+      }
+
       const minted = getLiquidityMinted(
-        amount0,
-        amount1,
+        actual0,
+        actual1,
         reserves.reserve0,
         reserves.reserve1,
         supply,
       );
 
       const usdt = this.usdtBalance(tx, owner);
-      if (usdt < amount1) throw new RangeError("Insufficient USDT balance.");
+      if (usdt < actual1) throw new RangeError("Insufficient USDT balance.");
 
-      tx.transfer(owner, this.poolAddress, amount0);
-      this.setUsdtBalance(tx, owner, usdt - amount1);
-      this.setUsdtBalance(tx, this.poolAddress, this.usdtBalance(tx, this.poolAddress) + amount1);
-      tx.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 + amount0));
-      tx.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 + amount1));
+      tx.transfer(owner, this.poolAddress, actual0);
+      this.setUsdtBalance(tx, owner, usdt - actual1);
+      this.setUsdtBalance(tx, this.poolAddress, this.usdtBalance(tx, this.poolAddress) + actual1);
+      tx.setStorage(this.poolAddress, reserve0Slot(), u256Word(reserves.reserve0 + actual0));
+      tx.setStorage(this.poolAddress, reserve1Slot(), u256Word(reserves.reserve1 + actual1));
       this.setLpSupply(tx, supply + minted.liquidity + minted.minimumLiquidity);
       this.setLpBalance(tx, owner, this.lpBalance(tx, owner) + minted.liquidity);
       return {
         liquidity: minted.liquidity,
-        logs: [mintLog(this.poolAddress, owner, amount0, amount1)],
+        logs: [mintLog(this.poolAddress, owner, actual0, actual1)],
       };
     });
   }

@@ -114,7 +114,9 @@ export function createLocalRpcServer(options: LocalRpcOptions = {}): Server {
   });
   const dexRuntime: DexRuntime | undefined = options.dex === undefined
     ? undefined
-    : createDexRuntime(new BcosDex(state, options.dex.usdtAddress, options.dex.poolAddress));
+    : createDexRuntime(
+        new BcosDex(state, options.dex.usdtAddress, options.dex.poolAddress),
+      );
   if (Object.keys(allocations).length > 0) {
     const genesis = state.beginTransaction();
     for (const [address, balance] of Object.entries(allocations)) {

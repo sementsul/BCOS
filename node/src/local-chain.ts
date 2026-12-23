@@ -119,7 +119,9 @@ export class LocalChain {
     this.dex =
       options.dex === undefined
         ? undefined
-        : createDexRuntime(new BcosDex(this.state, options.dex.usdtAddress, options.dex.poolAddress));
+        : createDexRuntime(
+            new BcosDex(this.state, options.dex.usdtAddress, options.dex.poolAddress),
+          );
     this.feeRecipient = normalizeAddress(
       options.feeRecipient ?? "0x0000000000000000000000000000000000000001",
     );

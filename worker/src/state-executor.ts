@@ -61,13 +61,17 @@ export interface DerivedStateResult {
 export function createDexRuntimeForState(
   state: StateManager,
   value: string | undefined,
+  authorizedMinters?: readonly string[],
 ): DexRuntime | undefined {
   if (value === undefined) return undefined;
   const parts = value.split(",").map((part) => part.trim()).filter((part) => part.length > 0);
   if (parts.length !== 2) {
     throw new Error("BCOS_DEX_ADDRESSES must hold the address of the token and the address of the pool.");
   }
-  return createDexRuntime(new BcosDex(state, normalizeAddress(parts[0]!), normalizeAddress(parts[1]!)));
+  return createDexRuntime(
+    new BcosDex(state, normalizeAddress(parts[0]!), normalizeAddress(parts[1]!)),
+    { authorizedMinters },
+  );
 }
 
 /**
@@ -78,6 +82,7 @@ export function createDexRuntimeForState(
 export async function loadDerivedState(
   db: D1Database,
   dexAddressesValue?: string,
+  authorizedMinters?: readonly string[],
 ): Promise<{ state: StateManager; dex: ReturnType<typeof createDexRuntimeForState> }> {
   const [accountRows, storageRows] = await Promise.all([
     db.prepare("SELECT address, balance, nonce, code FROM accounts")
@@ -89,7 +94,7 @@ export async function loadDerivedState(
   ]);
 
   const state = new StateManager();
-  const dex = createDexRuntimeForState(state, dexAddressesValue);
+  const dex = createDexRuntimeForState(state, dexAddressesValue, authorizedMinters);
   const setup = state.beginTransaction();
   for (const account of accountRows) {
     const address = normalizeAddress(account.address);
@@ -154,6 +159,7 @@ export async function deriveInboxState(
   logicalChainIdValue: string | undefined,
   logicalSignersValue?: string,
   dexAddressesValue?: string,
+  dosInboxAddress?: string,
 ): Promise<DerivedStateResult> {
   if (!logicalChainIdValue || !/^[1-9][0-9]*$/.test(logicalChainIdValue)) {
     throw new Error("BCOS_LOGICAL_CHAIN_ID is not configured.");
@@ -163,6 +169,13 @@ export async function deriveInboxState(
     throw new Error("BCOS_LOGICAL_CHAIN_ID exceeds 256 bits.");
   }
   const logicalSigners = parseLogicalSigners(logicalSignersValue);
+
+  // Both the owner (logical signer) and the bridge (DOS_INBOX_ADDRESS) are
+  // allowed to call op=2 mintUsdt on the exchange.
+  const authorizedMinters: string[] = [
+    ...[...logicalSigners],
+    ...(dosInboxAddress ? [dosInboxAddress] : []),
+  ];
 
   const [checkpoint, transactionRows, genesisAccountRows, genesisStorageRows] = await Promise.all([
     db.prepare(
@@ -188,7 +201,7 @@ export async function deriveInboxState(
   // The accounting of the exchange belongs to the state of the chain, so the
   // replay of a contract of the pool sees the same balances and the same
   // reserves as the chain does.
-  const dex = createDexRuntimeForState(state, dexAddressesValue);
+  const dex = createDexRuntimeForState(state, dexAddressesValue, authorizedMinters);
   const setup = state.beginTransaction();
   for (const account of genesisAccountRows) {
     const address = normalizeAddress(account.address);
