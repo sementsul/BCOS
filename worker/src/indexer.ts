@@ -1,4 +1,5 @@
 import { keccak256Hex, normalizeAddress } from "bcos-rpc-node";
+import { runArtifactGc, gcReorgedArtifacts } from "./artifact-gc.js";
 
 const EVENT_SIGNATURES = {
   artifact: "ArtifactChunk(bytes32,bytes32,uint32,uint32,bytes)",
@@ -179,6 +180,7 @@ async function scanInboxEvents(env: Env, fetcher: typeof fetch): Promise<SyncRes
         env.DB.prepare("DELETE FROM inbox_events WHERE block_number > ?").bind(cursor),
         env.DB.prepare("DELETE FROM indexer_checkpoints WHERE block_number > ?").bind(cursor),
       ]);
+      await gcReorgedArtifacts(env.DB, cursor);
     }
   }
 
@@ -288,12 +290,33 @@ async function scanInboxEvents(env: Env, fetcher: typeof fetch): Promise<SyncRes
         "INSERT INTO indexer_checkpoints (block_number, block_hash) VALUES (?, ?) ON CONFLICT(block_number) DO UPDATE SET block_hash = excluded.block_hash",
       ).bind(toBlock, blockHash),
     );
+    // Seed the artifacts table: mark new artifact ids as incomplete so that
+    // runArtifactGc can promote them to active once all chunks arrive.
+    for (const event of events) {
+      if (event.event.type === "artifact_chunk") {
+        const d = event.event.data as { artifactHash: string; chunkCount: number };
+        statements.push(
+          env.DB.prepare(`
+            INSERT OR IGNORE INTO artifacts
+              (artifact_id, artifact_hash, status, block_number, chunk_count)
+            VALUES (?, ?, 'incomplete', ?, ?)
+          `).bind(event.event.key, d.artifactHash, event.blockNumber, d.chunkCount),
+        );
+      }
+    }
     await env.DB.batch(statements);
 
     indexedFromBlock ??= fromBlock;
     indexedToBlock = toBlock;
     logsIndexed += events.length;
     cursor = toBlock;
+  }
+
+  // Artifact lifecycle: activate complete artifacts, supersede stale versions,
+  // and garbage-collect incomplete / old superseded entries.  Runs after every
+  // sync pass so that GC keeps pace with indexing.
+  if (indexedToBlock !== null) {
+    await runArtifactGc(env.DB, indexedToBlock);
   }
 
   return { indexedFromBlock, indexedToBlock, logsIndexed, rewoundToBlock, limitReached };

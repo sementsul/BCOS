@@ -11,6 +11,7 @@ import {
   ZERO_STORAGE_WORD,
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
+import { runArtifactGc } from "./artifact-gc.js";
 import { deriveInboxState, isLogicalSigner, loadDerivedState, parseLogicalSigners } from "./state-executor.js";
 import { SubscriptionHub } from "./subscriptions.js";
 
@@ -547,6 +548,13 @@ async function dispatch(request: JsonRpcRequest, env: Env): Promise<unknown> {
   }
   if (request.method === "bcos_executeArtifact") {
     return executeArtifact(request.params, env);
+  }
+  if (request.method === "bcos_gcArtifacts") {
+    const checkpoint = await env.DB.prepare(
+      "SELECT MAX(block_number) AS block_number FROM indexer_checkpoints",
+    ).first<{ block_number: number | null }>();
+    const currentBlock = checkpoint?.block_number ?? 0;
+    return runArtifactGc(env.DB, currentBlock);
   }
   if (request.method === "bcos_getPendingTransactions") {
     return getPendingTransactions(request.params, env);

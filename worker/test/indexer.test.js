@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 
 import { keccak256Hex } from "bcos-rpc-node";
 import { handleRequest } from "../dist/index.js";
@@ -68,6 +69,7 @@ class FakeD1 {
   derivedTransactions = new Map();
   derivedReceipts = new Map();
   derivedBlocks = new Map();
+  artifacts = new Map();
 
   prepare(query) {
     const statement = {
@@ -192,7 +194,45 @@ class FakeD1 {
           .slice(0, limit),
       };
     }
-    throw new Error(`Unexpected all query: ${statement.query}`);
+    // findAndActivateCompleteArtifacts CTA: get artifacts with matching chunk count for complete detection
+    // (these all() calls come from background runArtifactGc during sync — return empty so sync tests still work)
+    if (statement.query.includes("MAX(block_number)") && statement.query.includes("GROUP BY artifact_id, artifact_hash")) {
+      return { results: [] };
+    }
+    // applySupersession subquery: artifact_ids with multiple active versions
+    if (statement.query.includes("FROM artifacts") && statement.query.includes("GROUP BY artifact_id") &&
+        statement.query.includes("HAVING COUNT(*) > 1")) {
+      return { results: [] };
+    }
+    // applySupersession: per-artifact_keyed lookup of newest block per (artifact_id, artifact_hash)
+    if (statement.query.includes("MAX(block_number)") && statement.query.includes("GROUP BY artifact_id, artifact_hash")) {
+      return { results: [] };
+    }
+    // gcSupersededArtifacts: active artifacts within block window (subquery for filtering superseded delete)
+    if (statement.query.includes("status = 'active'") && statement.query.includes("block_number <") &&
+        statement.query.includes("GROUP BY artifact_id") && !statement.query.includes("HAVING")) {
+      return { results: [] };
+    }
+    // gcSupersededArtifacts: superseded rows older than cutoff with newer active version
+    if (statement.query.includes("status = 'superseded'") && statement.query.includes("block_number <")) {
+      return { results: [] };
+    }
+    // gcSupersededArtifacts: single-active artifact_ids for union
+    if (statement.query.includes("status = 'active'") && statement.query.includes("HAVING COUNT(*) = 1")) {
+      return { results: [] };
+    }
+    // gcIncompleteArtifacts: SELECT artifact_id FROM artifacts WHERE block_number <= ?
+    if (statement.query.includes("FROM artifacts") && statement.query.includes("block_number <= ?") && !statement.query.includes("GROUP BY")) {
+      return { results: [] };
+    }
+    // gcReorgedArtifacts: SELECT artifact_id FROM artifacts WHERE block_number > ?
+    if (statement.query.includes("FROM artifacts") && statement.query.includes("block_number > ?") && !statement.query.includes("GROUP BY")) {
+      return { results: [] };
+    }
+    // gcReorgedArtifacts: DELETE FROM artifacts WHERE block_number > ?
+    if (statement.query.startsWith("DELETE FROM artifacts") && statement.query.includes("block_number > ?")) {
+      return {};
+    }
   }
 
   async run(statement) {
@@ -293,6 +333,57 @@ class FakeD1 {
         if (checkpoint.block_number > values[0]) this.checkpoints.delete(block);
       }
       return {};
+    }
+    // deleteArtifact: delete artifact_chunk from inbox_events, then artifact row
+    if (query.startsWith("DELETE FROM inbox_events") && query.includes("artifact_chunk")) {
+      const artifactId = values[0];
+      for (const [id, event] of this.events) {
+        if (event.event_type === "artifact_chunk" && event.event_key === artifactId) this.events.delete(id);
+      }
+      return {};
+    }
+    if (query.startsWith("DELETE FROM artifacts")) {
+      // deleteArtifact: DELETE FROM artifacts WHERE artifact_id = ? (new gcReorgedArtifacts)
+      if (query.includes("artifact_id = ?")) {
+        const artifactId = values[0];
+        for (const [key, row] of this.artifacts) {
+          if (row.artifact_id === artifactId) this.artifacts.delete(key);
+        }
+        return { changes: 0 };
+      }
+      // gcReorgedArtifacts: block_number <= reorgBlock filter (legacy path — kept for compatibility)
+      const maxBlock = values[0];
+      let deleted = 0;
+      for (const [key, row] of this.artifacts) {
+        if (row.block_number <= maxBlock) { this.artifacts.delete(key); deleted++; }
+      }
+      return { changes: deleted };
+    }
+    // ensureArtifactIncomplete: upsert (ON CONFLICT updates incomplete row)
+    if (query.includes("INTO artifacts")) {
+      // Handle INSERT OR IGNORE (ensureArtifactIncomplete uses OR IGNORE, no ON CONFLICT)
+      if (query.includes("OR IGNORE") || query.includes("ON CONFLICT")) {
+        const [artifact_id, artifact_hash, status, block_number, chunk_count, byte_length] = values;
+        const key = `${artifact_id}:${artifact_hash}`;
+        this.artifacts.set(key, { artifact_id, artifact_hash, status, block_number, chunk_count, byte_length });
+        return {};
+      }
+      const [artifact_id, artifact_hash, status, block_number, chunk_count] = values;
+      const key = `${artifact_id}:${artifact_hash}`;
+      this.artifacts.set(key, { artifact_id, artifact_hash, status: status ?? "incomplete", block_number, chunk_count });
+      return {};
+    }
+    // applySupersession: UPDATE status = 'superseded' WHERE artifact_id, active, hash !=, block < maxBlock
+    if (query.startsWith("UPDATE artifacts")) {
+      const [newStatus, artifact_id, hash, maxBlock] = values;
+      let changes = 0;
+      for (const row of this.artifacts.values()) {
+        if (row.artifact_id === artifact_id && row.status === "active" &&
+            row.artifact_hash !== hash && row.block_number < maxBlock) {
+          row.status = newStatus; changes++;
+        }
+      }
+      return { changes };
     }
     throw new Error(`Unexpected write query: ${query}`);
   }
