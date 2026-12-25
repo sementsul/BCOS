@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { keccak256Hex } from "bcos-rpc-node";
 import { handleRequest } from "../dist/index.js";
 import { decodeInboxEvent, syncInboxEvents } from "../dist/indexer.js";
-import { deriveInboxState } from "../dist/state-executor.js";
+import { deriveAndCheckpointState, deriveInboxState, loadLatestStateCheckpoint } from "../dist/state-executor.js";
 
 const CONTRACT = "0x2222222222222222222222222222222222222222";
 const ARTIFACT_ID = `0x${"a".repeat(64)}`;
@@ -70,6 +70,7 @@ class FakeD1 {
   derivedReceipts = new Map();
   derivedBlocks = new Map();
   artifacts = new Map();
+  snapshotCheckpoints = new Map();
 
   prepare(query) {
     const statement = {
@@ -91,6 +92,7 @@ class FakeD1 {
       config: this.config,
       checkpoints: new Map(this.checkpoints),
       events: new Map(this.events),
+      snapshotCheckpoints: new Map(this.snapshotCheckpoints),
     };
     try {
       for (const statement of statements) await this.run(statement);
@@ -99,6 +101,7 @@ class FakeD1 {
       this.config = previous.config;
       this.checkpoints = previous.checkpoints;
       this.events = previous.events;
+      this.snapshotCheckpoints = previous.snapshotCheckpoints;
       throw error;
     }
   }
@@ -122,6 +125,20 @@ class FakeD1 {
     }
     if (statement.query.includes("FROM accounts WHERE address")) {
       return this.accounts.get(statement.values[0]) ?? null;
+    }
+    if (statement.query.includes("FROM snapshot_checkpoints")) {
+      const latest = [...this.snapshotCheckpoints.values()].sort(
+        (left, right) => right.block_number - left.block_number,
+      )[0];
+      return latest ?? null;
+    }
+    if (statement.query.includes("FROM inbox_events") && statement.query.includes("event_type = 'snapshot'")) {
+      const snapshots = [...this.events.values()]
+        .filter((event) => event.event_type === "snapshot")
+        .sort((left, right) =>
+          right.block_number - left.block_number || right.log_index - left.log_index,
+        );
+      return snapshots[0] ?? null;
     }
     throw new Error(`Unexpected first query: ${statement.query}`);
   }
@@ -307,6 +324,19 @@ class FakeD1 {
     }
     if (query.startsWith("INSERT INTO indexer_checkpoints")) {
       this.checkpoints.set(values[0], { block_number: values[0], block_hash: values[1] });
+      return {};
+    }
+    if (query.startsWith("INSERT OR REPLACE INTO snapshot_checkpoints")) {
+      const [block_number, block_hash, transaction_hash, state_root] = values;
+      this.snapshotCheckpoints.set(block_number, { block_number, block_hash, transaction_hash, state_root });
+      return {};
+    }
+    if (query.startsWith("DELETE FROM snapshot_checkpoints")) {
+      this.snapshotCheckpoints.clear();
+      return {};
+    }
+    if (query.startsWith("DELETE FROM derived_state_meta")) {
+      this.derivedMeta = null;
       return {};
     }
     if (query.startsWith("INSERT INTO inbox_events")) {
@@ -938,4 +968,125 @@ test("reassembles and executes only verified BSC artifact chunks", async () => {
     }),
   }), env);
   assert.match((await incompleteResponse.json()).error.message, /incomplete/);
+});
+
+function createCheckpointDb() {
+  const db = new FakeD1();
+  db.checkpoints.set(50, { block_number: 50, block_hash: blockHash(50) });
+  db.replayGenesisAccounts.set("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf", {
+    address: "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+    balance: "1000000000000000000",
+    nonce: "0",
+    code: "0x",
+  });
+  const envelope = "0xf8648084773594008252089411111111111111111111111111111111111111117b8081e6a0f31aa0defcbf9b0cc7cfc94c3e2004851563d3dee43ba99e76bc6716f1506ffda00e5d7fffb651da695d383767d8656de08765525175ce0a839e948904b749e39c";
+  const txHash = "0x19da34960e8508584f73727465b674d95c025fe0214df3e19623e0265431aee2";
+  db.events.set(`${txHash}:0`, {
+    transaction_hash: txHash,
+    log_index: 0,
+    block_number: 50,
+    block_hash: blockHash(50),
+    event_type: "transaction",
+    event_key: txHash,
+    event_data: JSON.stringify({
+      sender: "0x2222222222222222222222222222222222222222",
+      envelope,
+    }),
+  });
+  const snapshotTxHash = `0x${"d".repeat(64)}`;
+  const snapshotHash = `0x${"e".repeat(64)}`;
+  db.events.set(`${snapshotTxHash}:0`, {
+    transaction_hash: snapshotTxHash,
+    log_index: 0,
+    block_number: 51,
+    block_hash: blockHash(51),
+    event_type: "snapshot",
+    event_key: snapshotHash,
+    event_data: JSON.stringify({
+      checkpointBlock: 50,
+      checkpointBlockHash: blockHash(50),
+      stateSchema: 1,
+      vmVersion: 1,
+      contentUri: "ipfs://snapshot",
+    }),
+  });
+  return { db, txHash, snapshotTxHash, snapshotHash };
+}
+
+test("checkpoints the derived state root against an anchored snapshot", async () => {
+  const { db, snapshotTxHash } = createCheckpointDb();
+
+  const first = await deriveAndCheckpointState(db, "97");
+  assert.equal(first.diverged, false);
+  assert.equal(first.rebuilt, false);
+  assert.ok(first.stateRoot.startsWith("0x"));
+
+  const checkpoint = await loadLatestStateCheckpoint(db);
+  assert.ok(checkpoint);
+  assert.equal(checkpoint.block_number, 50);
+  assert.equal(checkpoint.block_hash, blockHash(50));
+  assert.equal(checkpoint.transaction_hash, snapshotTxHash);
+  assert.equal(checkpoint.state_root, first.stateRoot);
+
+  // A second run over unchanged inbox events reproduces the same root, so the
+  // stored checkpoint still matches the anchor and nothing is rebuilt.
+  const second = await deriveAndCheckpointState(db, "97");
+  assert.equal(second.diverged, false);
+  assert.equal(second.rebuilt, false);
+  assert.equal(second.stateRoot, first.stateRoot);
+  const after = await loadLatestStateCheckpoint(db);
+  assert.equal(after.state_root, first.stateRoot);
+});
+
+test("resets and rebuilds the derived state when the root diverges from the anchor", async () => {
+  const { db, snapshotTxHash } = createCheckpointDb();
+
+  const first = await deriveAndCheckpointState(db, "97");
+  assert.equal(first.diverged, false);
+
+  // The stored checkpoint no longer matches the freshly derived root: the
+  // events behind the anchor changed, so the state is reset and rebuilt.
+  db.snapshotCheckpoints.set(50, {
+    block_number: 50,
+    block_hash: blockHash(50),
+    transaction_hash: snapshotTxHash,
+    state_root: `0x${"f".repeat(64)}`,
+  });
+  // A stale account that the reset must clear.
+  db.accounts.set("0x9999999999999999999999999999999999999999", {
+    address: "0x9999999999999999999999999999999999999999",
+    balance: "1",
+    nonce: "0",
+    code: "0x",
+  });
+
+  const second = await deriveAndCheckpointState(db, "97");
+  assert.equal(second.diverged, true);
+  assert.equal(second.rebuilt, true);
+  assert.equal(second.stateRoot, first.stateRoot);
+  assert.equal(db.accounts.has("0x9999999999999999999999999999999999999999"), false);
+  assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "1");
+  assert.equal(db.accounts.get("0x1111111111111111111111111111111111111111").balance, "123");
+  const checkpoint = await loadLatestStateCheckpoint(db);
+  assert.equal(checkpoint.state_root, first.stateRoot);
+});
+
+test("rebuilds the derived state after the events behind the anchor changed", async () => {
+  const { db, txHash } = createCheckpointDb();
+
+  const first = await deriveAndCheckpointState(db, "97");
+  assert.equal(first.diverged, false);
+
+  // A reorg removed the transaction behind the anchor; the inbox now derives a
+  // different root while the anchor itself is unchanged.
+  db.events.delete(`${txHash}:0`);
+
+  const second = await deriveAndCheckpointState(db, "97");
+  assert.equal(second.diverged, true);
+  assert.equal(second.rebuilt, true);
+  assert.notEqual(second.stateRoot, first.stateRoot);
+  assert.equal(db.derivedTransactions.size, 0);
+  assert.equal(db.accounts.get("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf").nonce, "0");
+  const checkpoint = await loadLatestStateCheckpoint(db);
+  assert.equal(checkpoint.state_root, second.stateRoot);
 });

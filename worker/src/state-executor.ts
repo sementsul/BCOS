@@ -51,6 +51,35 @@ export interface DerivedStateResult {
   receipts: number;
   checkpointBlock: number;
   checkpointHash: string;
+  /** Merkle state root of all accounts and contract storage (StateManager.getStateRoot()) */
+  stateRoot: string;
+}
+
+/** A StateSnapshotAnchored event read from the indexed inbox events. */
+export interface AnchoredSnapshot {
+  snapshotHash: string;
+  checkpointBlock: number;
+  checkpointBlockHash: string;
+  stateSchema: number;
+  vmVersion: number;
+  contentUri: string;
+  transactionHash: string;
+}
+
+/** A checkpoint of the derived state root stored in D1. */
+export interface StateCheckpoint {
+  block_number: number;
+  block_hash: string;
+  transaction_hash: string;
+  state_root: string;
+}
+
+/** The outcome of deriving the state together with its snapshot checkpoint. */
+export interface SnapshotCheckpointOutcome extends DerivedStateResult {
+  /** The derived state root no longer matched the checkpoint the previous run stored. */
+  diverged: boolean;
+  /** The derived state was reset and rebuilt after a divergence. */
+  rebuilt: boolean;
 }
 
 /**
@@ -452,6 +481,7 @@ export async function deriveInboxState(
     receipts,
     checkpointBlock,
     checkpointHash,
+    stateRoot: state.getStateRoot(),
   };
 }
 
@@ -580,4 +610,143 @@ async function batchStatements(db: D1Database, statements: D1PreparedStatement[]
   for (let index = 0; index < statements.length; index += 100) {
     await db.batch(statements.slice(index, index + 100));
   }
+}
+
+/**
+ * The latest StateSnapshotAnchored event stored in the inbox events. The anchor
+ * names the BSC checkpoint at which a snapshot of the derived state was
+ * confirmed, so it is the reference the derived state root is checked against.
+ */
+export async function loadLatestAnchoredSnapshot(
+  db: D1Database,
+): Promise<AnchoredSnapshot | null> {
+  const row = await db.prepare(
+    `SELECT event_key, event_data, transaction_hash
+     FROM inbox_events
+     WHERE event_type = 'snapshot'
+     ORDER BY block_number DESC, log_index DESC
+     LIMIT 1`,
+  ).first<{ event_key: string; event_data: string; transaction_hash: string }>();
+  if (row === null) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(row.event_data);
+  } catch {
+    throw new Error("Stored snapshot event data is malformed.");
+  }
+  if (!isRecord(data)) throw new Error("Stored snapshot event data is malformed.");
+  return {
+    snapshotHash: row.event_key,
+    checkpointBlock: Number(data.checkpointBlock),
+    checkpointBlockHash: String(data.checkpointBlockHash),
+    stateSchema: Number(data.stateSchema),
+    vmVersion: Number(data.vmVersion),
+    contentUri: String(data.contentUri),
+    transactionHash: row.transaction_hash,
+  };
+}
+
+/** Store the derived state root as a checkpoint at an anchored BSC block. */
+export async function saveStateCheckpoint(
+  db: D1Database,
+  checkpoint: StateCheckpoint,
+): Promise<void> {
+  await db.prepare(
+    `INSERT OR REPLACE INTO snapshot_checkpoints
+      (block_number, block_hash, transaction_hash, state_root)
+     VALUES (?, ?, ?, ?)`,
+  ).bind(
+    checkpoint.block_number,
+    checkpoint.block_hash,
+    checkpoint.transaction_hash,
+    checkpoint.state_root,
+  ).run();
+}
+
+/** The most recent stored state checkpoint, if any. */
+export async function loadLatestStateCheckpoint(
+  db: D1Database,
+): Promise<StateCheckpoint | null> {
+  const row = await db.prepare(
+    `SELECT block_number, block_hash, transaction_hash, state_root
+     FROM snapshot_checkpoints
+     ORDER BY block_number DESC
+     LIMIT 1`,
+  ).first<StateCheckpoint>();
+  return row ?? null;
+}
+
+/**
+ * A safe reset of the derived state: every derived table, the account and
+ * storage tables, and the stored checkpoints are cleared, so the next derive
+ * rebuilds the state from the inbox events alone.
+ */
+export async function resetDerivedState(db: D1Database): Promise<void> {
+  await batchStatements(db, [
+    db.prepare("DELETE FROM derived_transactions"),
+    db.prepare("DELETE FROM derived_receipts"),
+    db.prepare("DELETE FROM derived_blocks"),
+    db.prepare("DELETE FROM derived_state_meta"),
+    db.prepare("DELETE FROM contract_storage"),
+    db.prepare("DELETE FROM accounts"),
+    db.prepare("DELETE FROM snapshot_checkpoints"),
+  ]);
+}
+
+/**
+ * Derive the state, checkpoint its root against the latest anchored snapshot,
+ * and rebuild when the root diverges from the checkpoint the previous run
+ * stored. A divergence means the inbox events behind the anchored snapshot
+ * changed (a reorg), so the derived state is reset and rebuilt from them.
+ */
+export async function deriveAndCheckpointState(
+  db: D1Database,
+  logicalChainIdValue: string | undefined,
+  logicalSignersValue?: string,
+  dexAddressesValue?: string,
+  dosInboxAddress?: string,
+): Promise<SnapshotCheckpointOutcome> {
+  const previous = await loadLatestStateCheckpoint(db);
+  const anchor = await loadLatestAnchoredSnapshot(db);
+  let result = await deriveInboxState(
+    db,
+    logicalChainIdValue,
+    logicalSignersValue,
+    dexAddressesValue,
+    dosInboxAddress,
+  );
+
+  // The anchor is the last confirmed StateSnapshotAnchored checkpoint. When the
+  // checkpoint the previous run stored belongs to the same anchor but the
+  // freshly derived root no longer matches it, the events behind the anchor
+  // changed, so the derived state is reset and rebuilt from the inbox events.
+  const diverged =
+    anchor !== null &&
+    previous !== null &&
+    previous.block_number === anchor.checkpointBlock &&
+    previous.block_hash === anchor.checkpointBlockHash &&
+    previous.state_root !== result.stateRoot;
+  let rebuilt = false;
+  if (diverged) {
+    await resetDerivedState(db);
+    result = await deriveInboxState(
+      db,
+      logicalChainIdValue,
+      logicalSignersValue,
+      dexAddressesValue,
+      dosInboxAddress,
+    );
+    rebuilt = true;
+  }
+
+  if (anchor !== null) {
+    await saveStateCheckpoint(db, {
+      block_number: anchor.checkpointBlock,
+      block_hash: anchor.checkpointBlockHash,
+      transaction_hash: anchor.transactionHash,
+      state_root: result.stateRoot,
+    });
+  }
+
+  return { ...result, diverged, rebuilt };
 }

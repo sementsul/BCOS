@@ -12,7 +12,7 @@ import {
 } from "bcos-rpc-node";
 import { syncInboxEvents, type Env } from "./indexer.js";
 import { runArtifactGc } from "./artifact-gc.js";
-import { deriveInboxState, isLogicalSigner, loadDerivedState, parseLogicalSigners } from "./state-executor.js";
+import { deriveAndCheckpointState, isLogicalSigner, loadDerivedState, parseLogicalSigners } from "./state-executor.js";
 import { SubscriptionHub } from "./subscriptions.js";
 
 export { SubscriptionHub };
@@ -107,7 +107,7 @@ export default {
     context.waitUntil(
       syncInboxEvents(env)
         .then(async (result) => {
-          const stateResult = await deriveInboxState(
+          const stateResult = await deriveAndCheckpointState(
             env.DB,
             env.BCOS_LOGICAL_CHAIN_ID,
             env.BCOS_LOGICAL_SIGNERS,
@@ -195,7 +195,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     // that an operator does not have to wait for the next tick.
     try {
       const result = await syncInboxEvents(env);
-      const stateResult = await deriveInboxState(
+      const stateResult = await deriveAndCheckpointState(
         env.DB,
         env.BCOS_LOGICAL_CHAIN_ID,
         env.BCOS_LOGICAL_SIGNERS,
