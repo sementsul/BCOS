@@ -190,6 +190,28 @@ export function createDexRuntime(
               logs: swapped.logs.map((log) => toEvmLog(log)),
             };
           }
+          case 16:
+            return {
+              ok: true,
+              result: BigInt(CHAIN_OWNER),
+              second: 0n,
+              logs: [],
+            };
+          case 17: {
+            const transferred = dex.transferFromUsdt(
+              addressOf(argument(0)),
+              addressOf(argument(1)),
+              request.sender,
+              amountOf(argument(2)),
+              transaction,
+            );
+            return {
+              ok: true,
+              result: transferred,
+              second: 0n,
+              logs: [transferLog(dex.usdtAddress, addressOf(argument(0)), addressOf(argument(1)), amountOf(argument(2)))],
+            };
+          }
           default:
             return { ok: false, result: 0n, second: 0n, logs: [] };
         }
@@ -279,6 +301,37 @@ export class BcosDex {
     return this.run(transaction, (tx) =>
       this.allowance(tx, normalizeAddress(owner), normalizeAddress(spender)),
     );
+  }
+
+  /**
+   * transferFrom(owner, recipient, amount): moves tokens on behalf of a
+   * spender that was granted an allowance. Fails when the allowance is
+   * smaller than the amount or the owner does not hold enough tokens.
+   * Returns the allowance left to the spender.
+   */
+  transferFromUsdt(
+    owner: string,
+    recipient: string,
+    spender: string,
+    amount: bigint,
+    transaction?: StateTransaction,
+  ): bigint {
+    return this.run(transaction, (tx) => {
+      const normalizedOwner = normalizeAddress(owner);
+      const normalizedSpender = normalizeAddress(spender);
+      const previous = this.allowance(tx, normalizedOwner, normalizedSpender);
+      if (previous < amount) throw new RangeError("Insufficient USDT allowance.");
+      const balance = this.usdtBalance(tx, normalizedOwner);
+      if (balance < amount) throw new RangeError("Insufficient USDT balance.");
+      this.setUsdtBalance(tx, normalizedOwner, balance - amount);
+      this.setUsdtBalance(
+        tx,
+        normalizeAddress(recipient),
+        this.usdtBalance(tx, normalizeAddress(recipient)) + amount,
+      );
+      this.setAllowance(tx, normalizedOwner, normalizedSpender, previous - amount);
+      return previous - amount;
+    });
   }
 
   usdtBalanceOf(address: string, transaction?: StateTransaction): bigint {

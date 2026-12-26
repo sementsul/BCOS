@@ -417,7 +417,7 @@ function handleDex(
     fail(registers);
     return;
   }
-  const request = readSegmented(memory, registers.ds, registers.si, 97);
+  const request = readSegmented(memory, registers.ds, registers.si, 100);
   const op = request[0]!;
   const word = (index: number): string => {
     const offset = 4 + index * 32;

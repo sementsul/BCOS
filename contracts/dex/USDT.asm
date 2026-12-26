@@ -11,6 +11,10 @@
 ;   transfer(address,uint256)   moves the token to an account
 ;   approve(address,uint256)    lets another account spend the token
 ;   allowance(address,address)  what another account may spend
+;   name()                      the name of the token ("Tether USD")
+;   symbol()                    the symbol of the token ("USDT")
+;   getOwner()                  the owner of the contract
+;   transferFrom(address,address,uint256)  moves tokens on behalf of a spender
 ;
 ; The account that owns the tokens is the caller of the contract: the
 ; exchange moves the tokens of that account.
@@ -38,7 +42,7 @@ body:
         mov di,CALLDATA
         rep stosw
 
-        BCOS_READ_CALLDATA CALLDATA, 68
+        BCOS_READ_CALLDATA CALLDATA, 100
 
         ; the selector of the function is the first four bytes of the
         ; calldata; the words come out the little endian way
@@ -143,5 +147,79 @@ dex_failed_allowance:
         BCOS_REVERT
 not_allowance:
 
+        ; name()
+        cmp ax,0xFD06
+        jne not_name
+        cmp dx,0x03DE
+        jne not_name
+        BCOS_RETURN_DATA name_data, 96
+        BCOS_REVERT
+not_name:
+
+        ; symbol()
+        cmp ax,0xD895
+        jne not_symbol
+        cmp dx,0x419B
+        jne not_symbol
+        BCOS_RETURN_DATA symbol_data, 96
+        BCOS_REVERT
+not_symbol:
+
+        ; getOwner()
+        cmp ax,0x3D89
+        jne not_owner
+        cmp dx,0xE820
+        jne not_owner
+        mov byte [ds:CALLDATA],16
+        BCOS_CALL_DEX CALLDATA, ANSWER
+        jc dex_failed_owner
+        BCOS_RETURN_DATA ANSWER+1, 32
+        BCOS_REVERT
+dex_failed_owner:
+        BCOS_REVERT
+not_owner:
+
+        ; transferFrom(address,address,uint256)
+        cmp ax,0xB823
+        jne not_transfer_from
+        cmp dx,0xDD72
+        jne not_transfer_from
+        mov byte [ds:CALLDATA],17
+        BCOS_CALL_DEX CALLDATA, ANSWER
+        jc dex_failed_transfer_from
+        BCOS_RETURN_DATA ANSWER+1, 32
+        BCOS_REVERT
+dex_failed_transfer_from:
+        BCOS_REVERT
+not_transfer_from:
+
         ; an unknown call reaches no exchange and leaves the chain alone
         BCOS_REVERT
+
+; ─── Constant data of the token, after the last instruction ────────────────
+;
+; A string comes back the way the ABI encodes it: a word with the offset of
+; the data, a word with the length, and the bytes of the string padded to a
+; whole word. An address comes back as one word padded on the left.
+
+name_data:
+        ; offset to the string data: 0x20 in the last byte of the word
+        times 31 db 0x00
+        db 0x20
+        ; length of "Tether USD": 10
+        times 31 db 0x00
+        db 0x0A
+        ; the string itself, padded to a whole word
+        db 'T','e','t','h','e','r',' ','U','S','D'
+        times 22 db 0x00
+
+symbol_data:
+        ; offset to the string data: 0x20 in the last byte of the word
+        times 31 db 0x00
+        db 0x20
+        ; length of "USDT": 4
+        times 31 db 0x00
+        db 0x04
+        ; the string itself, padded to a whole word
+        db 'U','S','D','T'
+        times 28 db 0x00

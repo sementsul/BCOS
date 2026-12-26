@@ -15,7 +15,23 @@ const USDT = "0x1111111111111111111111111111111111111111";
 const POOL = "0x2222222222222222222222222222222222222222";
 const PROVIDER = "0x3333333333333333333333333333333333333333";
 const BUYER = "0x4444444444444444444444444444444444444444";
+const RECIPIENT = "0x5555555555555555555555555555555555555555";
 const ZERO = "0x0000000000000000000000000000000000000000";
+
+// The topics of the token events, as an indexer of the chain knows them.
+const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const APPROVAL_TOPIC = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
+
+// The account the contract reports as its owner, hardcoded in the runtime.
+const CHAIN_OWNER = "0xa9f552c0ba2a0e766e7a979e0039e84f7f1c85cd";
+
+function addressTopic(address) {
+  return `0x${"0".repeat(24)}${address.slice(2)}`;
+}
+
+function logHex(log) {
+  return Buffer.from(log.data).toString("hex");
+}
 
 function word(value) {
   if (typeof value === "string") return `0x${"0".repeat(24)}${value.slice(2)}`;
@@ -67,6 +83,281 @@ test("the USDT contract mints through the exchange and reports the balance", asy
 
   const decimals = call(transaction, code, dex, USDT, PROVIDER, callData("decimals()"));
   assert.equal(Buffer.from(decimals.returnData).toString("hex"), `${"0".repeat(62)}12`);
+
+  transaction.commit();
+});
+
+test("the USDT contract reports its name, its symbol, its owner and its decimals", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  // name() returns the ABI layout of "Tether USD": a word with the offset 0x20,
+  // a word with the length 0x0A, and the string padded to a whole word.
+  const name = call(transaction, code, dex, USDT, BUYER, callData("name()"));
+  assert.equal(Buffer.from(name.returnData).toString("hex"),
+    "0".repeat(62) + "20" +
+    "0".repeat(62) + "0a" +
+    "54657468657220555344" + "0".repeat(44));
+
+  // symbol() is the ABI layout of "USDT".
+  const symbol = call(transaction, code, dex, USDT, BUYER, callData("symbol()"));
+  assert.equal(Buffer.from(symbol.returnData).toString("hex"),
+    "0".repeat(62) + "20" +
+    "0".repeat(62) + "04" +
+    "55534454" + "0".repeat(56));
+
+  // getOwner() is the owner of the chain, padded to a word.
+  const owner = call(transaction, code, dex, USDT, BUYER, callData("getOwner()"));
+  assert.equal(Buffer.from(owner.returnData).toString("hex"),
+    "0".repeat(24) + CHAIN_OWNER.slice(2));
+
+  const decimals = call(transaction, code, dex, USDT, BUYER, callData("decimals()"));
+  assert.equal(Buffer.from(decimals.returnData).toString("hex"), "0".repeat(62) + "12");
+
+  const supply = call(transaction, code, dex, USDT, BUYER, callData("totalSupply()"));
+  assert.equal(Buffer.from(supply.returnData).toString("hex"), "0".repeat(64));
+
+  transaction.commit();
+});
+
+test("the USDT contract reports a balance and quirks an empty one", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  const before = call(transaction, code, dex, USDT, BUYER, callData("balanceOf(address)", [BUYER]));
+  assert.equal(Buffer.from(before.returnData).toString("hex"), "0".repeat(64));
+
+  call(transaction, code, dex, USDT, PROVIDER, callData("mint(address,uint256)", [PROVIDER, 10_000n]));
+  const after = call(transaction, code, dex, USDT, BUYER, callData("balanceOf(address)", [PROVIDER]));
+  assert.equal(Buffer.from(after.returnData).toString("hex"), "0".repeat(60) + "2710");
+
+  transaction.commit();
+});
+
+test("the USDT contract sends tokens and reports the change on both sides", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  call(transaction, code, dex, USDT, PROVIDER, callData("mint(address,uint256)", [PROVIDER, 10_000n]));
+
+  const transfer = call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    PROVIDER,
+    callData("transfer(address,uint256)", [BUYER, 3_000n]),
+  );
+  // The return data is the balance that stays with the sender: 7_000 = 0x1B58
+  // padded to a 32-byte word (64 hex digits), so 60 leading zeros.
+  assert.equal(Buffer.from(transfer.returnData).toString("hex"), "0".repeat(60) + "1b58");
+  assert.equal(accounting.usdtBalanceOf(PROVIDER, transaction), 7_000n);
+  assert.equal(accounting.usdtBalanceOf(BUYER, transaction), 3_000n);
+
+  // The move itself is reported as an event the indexer of tokens reads.
+  assert.equal(transfer.logs.length, 1);
+  const event = transfer.logs[0];
+  assert.equal(event.address, USDT);
+  assert.deepEqual(event.topics, [
+    TRANSFER_TOPIC,
+    addressTopic(PROVIDER),
+    addressTopic(BUYER),
+  ]);
+  // Transfer event data: amount 3_000 = 0xBB8 → padded to 64 hex digits → 61 leading zeros
+  assert.equal(logHex(event), "0".repeat(61) + "bb8");
+
+  transaction.commit();
+});
+
+test("the USDT contract refuses to send more than it holds", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  assert.throws(() => call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    BUYER,
+    callData("transfer(address,uint256)", [PROVIDER, 1n]),
+  ), /The exchange refused the operation\./);
+  assert.equal(accounting.usdtBalanceOf(BUYER, transaction), 0n);
+
+  transaction.commit();
+});
+
+test("the USDT contract grants an allowance and reports it", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  const approve = call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    PROVIDER,
+    callData("approve(address,uint256)", [BUYER, 5_000n]),
+  );
+  // approve returns the new allowance: 5_000 = 0x1388 → padded to 64 hex digits → 60 leading zeros.
+  assert.equal(Buffer.from(approve.returnData).toString("hex"), "0".repeat(60) + "1388");
+  assert.equal(accounting.allowanceUsdt(PROVIDER, BUYER, transaction), 5_000n);
+  // Approval event data: amount 5_000 = 0x1388 → padded to 64 hex digits → 60 leading zeros.
+  assert.equal(logHex(approve.logs[0]), "0".repeat(60) + "1388");
+
+  const allowance = call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    BUYER,
+    callData("allowance(address,address)", [PROVIDER, BUYER]),
+  );
+  // allowance returns the spender's allowance: 5_000 = 0x1388 → 60 leading zeros.
+  assert.equal(Buffer.from(allowance.returnData).toString("hex"), "0".repeat(60) + "1388");
+
+  transaction.commit();
+});
+
+test("the USDT contract moves tokens on behalf of a spender through transferFrom", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  // PROVIDER mints 10_000 and lets BUYER dispose of 5_000 of them.
+  call(transaction, code, dex, USDT, PROVIDER, callData("mint(address,uint256)", [PROVIDER, 10_000n]));
+  call(transaction, code, dex, USDT, PROVIDER, callData("approve(address,uint256)", [BUYER, 5_000n]));
+
+  // BUYER draws 2_000 to RECIPIENT; the allowance goes down to 3_000.
+  const transferFrom = call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    BUYER,
+    callData("transferFrom(address,address,uint256)", [PROVIDER, RECIPIENT, 2_000n]),
+  );
+  // Return data is the remaining allowance after the move: 3_000 = 0xBB8 → 61 leading zeros.
+  assert.equal(Buffer.from(transferFrom.returnData).toString("hex"), "0".repeat(61) + "bb8");
+  assert.equal(accounting.usdtBalanceOf(PROVIDER, transaction), 8_000n);
+  assert.equal(accounting.usdtBalanceOf(RECIPIENT, transaction), 2_000n);
+  assert.equal(accounting.allowanceUsdt(PROVIDER, BUYER, transaction), 3_000n);
+
+  assert.equal(transferFrom.logs.length, 1);
+  const event = transferFrom.logs[0];
+  assert.equal(event.address, USDT);
+  assert.deepEqual(event.topics, [
+    TRANSFER_TOPIC,
+    addressTopic(PROVIDER),
+    addressTopic(RECIPIENT),
+  ]);
+  // Transfer event data: amount 2_000 = 0x7D0 → 61 leading zeros.
+  assert.equal(logHex(event), "0".repeat(61) + "7d0");
+
+  transaction.commit();
+});
+
+test("transferFrom refuses to spend more than the allowance", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  // PROVIDER holds 10_000 but grants no allowance; a spender cannot draw.
+  call(transaction, code, dex, USDT, PROVIDER, callData("mint(address,uint256)", [PROVIDER, 10_000n]));
+  assert.throws(() => call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    BUYER,
+    callData("transferFrom(address,address,uint256)", [PROVIDER, RECIPIENT, 1n]),
+  ), /The exchange refused the operation\./);
+
+  // An allowance that covers the amount but not the balance is refused too.
+  call(transaction, code, dex, USDT, PROVIDER, callData("approve(address,uint256)", [BUYER, 20_000n]));
+  assert.throws(() => call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    BUYER,
+    callData("transferFrom(address,address,uint256)", [PROVIDER, RECIPIENT, 20_000n]),
+  ), /The exchange refused the operation\./);
+
+  assert.equal(accounting.usdtBalanceOf(PROVIDER, transaction), 10_000n);
+  assert.equal(accounting.allowanceUsdt(PROVIDER, BUYER, transaction), 20_000n);
+
+  transaction.commit();
+});
+
+test("a zero transfer, a zero approval and a zero transferFrom succeed and still report the event", async () => {
+  const code = await readFile(new URL("../../contracts/dex/USDT.COM", import.meta.url));
+  const state = new StateManager();
+  const accounting = new BcosDex(state, USDT, POOL);
+  const dex = createDexRuntime(accounting, { authorizedMinters: [PROVIDER] });
+  const transaction = state.beginTransaction();
+
+  // A spender without an allowance may still draw nothing.
+  const transferFrom = call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    BUYER,
+    callData("transferFrom(address,address,uint256)", [PROVIDER, RECIPIENT, 0n]),
+  );
+  assert.equal(Buffer.from(transferFrom.returnData).toString("hex"), "0".repeat(64));
+  assert.deepEqual(transferFrom.logs[0].topics, [
+    TRANSFER_TOPIC,
+    addressTopic(PROVIDER),
+    addressTopic(RECIPIENT),
+  ]);
+  assert.equal(logHex(transferFrom.logs[0]), "0".repeat(64));
+
+  // Clearing an allowance that does not exist is fine and emits Approval.
+  const approve = call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    PROVIDER,
+    callData("approve(address,uint256)", [BUYER, 0n]),
+  );
+  assert.equal(logHex(approve.logs[0]), "0".repeat(64));
+
+  // Empty transfers from an empty purse are reported as moves of zero.
+  const transfer = call(
+    transaction,
+    code,
+    dex,
+    USDT,
+    BUYER,
+    callData("transfer(address,uint256)", [PROVIDER, 0n]),
+  );
+  assert.deepEqual(transfer.logs[0].topics, [
+    TRANSFER_TOPIC,
+    addressTopic(BUYER),
+    addressTopic(PROVIDER),
+  ]);
+  assert.equal(logHex(transfer.logs[0]), "0".repeat(64));
 
   transaction.commit();
 });
